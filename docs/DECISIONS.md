@@ -3071,3 +3071,52 @@ non-strict tools. Known parameters are still validated in `runTool`, and a failu
 **Rejected.**
 - *Making the parameters required.* Every search would spell out 18 values.
 - *Dropping #116's filters.* They're what lets the coach see past the next hour of events.
+
+## 119. Strength training: a session kind, an exercise catalog, and limits the coach plans within (Nov 30)
+
+**Why.** Athletes want the coach to plan strength work for cycling next to the rides. Before this, nothing knew about
+it: sessions were `workout | race | ride`, workouts were power-only `.zwo` files, and matching dropped every
+non-cycling activity, so a strength session would have turned missed the next day.
+
+**Decision.**
+- **Opt-in.** `profile.strength` is `{ enabled, sessionsPerWeek?, minutesPerSession?, equipment?, experience?, days? }`,
+  set under Athlete › Goals & coach › Training. The switch saves at once; the settings save together, and switching off
+  keeps them. Unset means the coach decides. Sessions a week and minutes are **ceilings, not targets**: the coach
+  prescribes what the purpose needs (most cyclists need 20–45 min) and says so when that's less than was offered. The
+  coach can propose the whole object with `propose_profile_update`; the athlete confirms (rule 5).
+- **A session kind, `strength`, with its own type (colour) `strength`.** The session carries
+  `strength: { focus?, exercises[] }` itself. Each exercise is a catalog `exerciseId` with sets, reps (text: "8/leg",
+  "30 s"), and optional load, rest and note. `normalise` forces the type and drops platform and workout. A session
+  doesn't change into strength or out of it: the coach removes one session and adds the other.
+- **An exercise catalog in core** (`STRENGTH_EXERCISES`, 37 exercises): hinge, squat, single-leg, core, upper body and
+  posture, lower leg, power (experienced only) and mobility. Each has its least equipment (bodyweight < home < gym),
+  how-to steps and cues. The coach sees the ones the athlete can do, by id, in the athlete block, and only when strength
+  is on. The app shows the how-to, so the coach writes none. A custom exercise with its own `howTo` is allowed when
+  nothing fits, and is labelled "From your coach". Ids are stored on sessions: never rename or remove one.
+- **Tools check it**, as `fitToWorkouts` does: strength switched on, exercises present, ids that exist (an unknown id
+  is refused with the closest ones), and a length. Names are filled from the catalog before the card is stored. No new
+  tool, so the strict budget (#118) is untouched.
+- **Synced as WeightTraining.** `buildStrengthEvent` pushes a WORKOUT of type WeightTraining with no file, its
+  exercises as text with one cue each, so a watch can show them. A WeightTraining workout added in intervals.icu
+  imports as a strength session (it used to become a phantom endurance ride).
+- **Matching by sport.** A strength session pairs only with a strength activity (`STRENGTH_SPORT`: WeightTraining,
+  strength, CrossFit, Workout), and rides only with rides. This holds for intervals.icu's own pairing too. Unrecorded
+  strength is missed like any session, and Mark done works. "Add an activity from this day" offers only what fits.
+- **Progression from the calendar.** The coach's calendar lines carry a strength session's exercises compactly
+  (`goblet-squat 3×8 RPE 7; …`). The persona's Strength training section covers what to pick, periodisation,
+  placement around hard days, and limits as ceilings.
+- **Energy.** A planned strength session is about 5 METs × weight × hours.
+
+**Trade-offs.**
+- The tools and persona grew by about 3K tokens of cached prefix for everyone, and the tool hash changed, so open
+  chats restart once (#80).
+- Exercises can't be edited by hand yet. A manually added strength session has a title, length and notes, and the
+  coach fills in the exercises.
+
+**Rejected.**
+- *Coach-written how-to for every session.* Its quality varies, and it costs output tokens and time on every plan.
+- *A strength library like workouts.* That would mean a new collection, a new tool and a new Library tab. Real
+  programs repeat the same session, and the calendar already shows the coach the last one.
+- *Strength as a workout category.* Workouts are power structures that become `.zwo` files.
+- *Keeping strength local, like rides.* Then it wouldn't reach a watch, and a recorded gym session couldn't tick it
+  off through intervals.icu's pairing.

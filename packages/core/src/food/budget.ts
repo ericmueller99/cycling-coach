@@ -14,6 +14,7 @@ import type {
 } from '@cycling-coach/shared';
 import { addDays } from '../dates';
 import { paceKgPerWeek, paceLabel, weightEta } from '../goals';
+import { strengthSessionKcal } from '../strength/session';
 import { flatten } from '../workout';
 
 /**
@@ -82,10 +83,19 @@ export function exerciseKcal(a: Pick<Activity, 'kilojoules' | 'calories'>, sourc
 }
 
 /** Typical intensity (fraction of FTP) of a session type with no workout file. */
-const TYPE_INTENSITY: Record<SessionType, number> = { race: 0.85, intervals: 0.75, openers: 0.65, endurance: 0.65, recovery: 0.5 };
+/** Strength isn't ridden: `plannedSessionKcal` estimates it by weight instead (DECISIONS #119). */
+const TYPE_INTENSITY: Record<SessionType, number> = { race: 0.85, intervals: 0.75, openers: 0.65, endurance: 0.65, recovery: 0.5, strength: 0 };
 
-/** kJ of a planned session: from the workout's segments × FTP, else minutes × FTP × a typical intensity. */
-export function plannedSessionKcal(s: { type: SessionType; durationMin?: number | undefined; segments?: readonly WorkoutSegment[] | undefined }, ftp: number): number {
+/**
+ * kJ of a planned session: from the workout's segments × FTP, else minutes × FTP × a typical intensity.
+ * A strength session isn't ridden, so it's an estimate from minutes and body weight.
+ */
+export function plannedSessionKcal(
+  s: { type: SessionType; durationMin?: number | undefined; segments?: readonly WorkoutSegment[] | undefined },
+  ftp: number,
+  weightKg?: number,
+): number {
+  if (s.type === 'strength') return strengthSessionKcal(s.durationMin ?? 30, weightKg);
   if (s.segments?.length) {
     const joules = flatten(s.segments).reduce((sum, step) => sum + step.durSec * (((step.pct + (step.pctEnd ?? step.pct)) / 2) / 100) * ftp, 0);
     return Math.round(joules / 1000);
@@ -189,7 +199,7 @@ export function dailyBudget(i: BudgetInputs): EnergyBudget {
     if (k) exercise.push({ name: a.name, kcal: k.kcal, basis: k.basis, ref: a.id, startLocal: a.startLocal });
   }
   if (i.date >= i.today) {
-    for (const p of i.planned) exercise.push({ name: p.title, kcal: plannedSessionKcal(p, i.ftp), basis: 'planned', ref: p.id });
+    for (const p of i.planned) exercise.push({ name: p.title, kcal: plannedSessionKcal(p, i.ftp, i.weightKg), basis: 'planned', ref: p.id });
   }
   const exerciseTotal = exercise.reduce((n, e) => n + e.kcal, 0);
   const hardDay = exerciseTotal >= HARD_DAY_KCAL || i.activities.some((a) => a.isRace) || i.planned.some((p) => p.type === 'race');

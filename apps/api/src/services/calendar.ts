@@ -28,6 +28,7 @@ import {
   type Collections,
 } from '@cycling-coach/db';
 import {
+  syncedKinds,
   timeOffRangeError,
   type CalendarEvent,
   type CalendarEventInput,
@@ -38,6 +39,7 @@ import {
   type Platform,
   type SessionKind,
   type SessionType,
+  type StrengthSession,
   type TimeOff,
   type TimeOffInput,
   type TimeOffPatch,
@@ -45,11 +47,11 @@ import {
 import type { ServiceFailure } from '../app';
 import type { IntegrationResolver } from '../integrations';
 import { IntervalsError } from '../providers/intervals-icu';
-import { buildRaceEvent, buildWorkoutEvent } from '../providers/intervals-icu/map';
+import { buildRaceEvent, buildStrengthEvent, buildWorkoutEvent } from '../providers/intervals-icu/map';
 import { readCourse } from './course';
 import type { ZwiftRouteCourses } from './zwift-route-course';
 
-const isSynced = (e: Pick<CalendarEvent, 'kind'>) => e.kind === 'workout' || e.kind === 'race';
+const isSynced = (e: Pick<CalendarEvent, 'kind'>) => syncedKinds.includes(e.kind);
 
 /** Fields that only matter here; changing (or clearing) just these never needs a push. */
 const LOCAL_ONLY = new Set(['status', 'activityId', 'extraActivityIds', 'tentative', 'zwiftRouteId', 'zwiftLaps']);
@@ -66,10 +68,20 @@ function normalise<
     platform?: Platform | undefined;
     priority?: 'A' | 'B' | 'C' | undefined;
     eventInfo?: EventInfo | undefined;
+    strength?: StrengthSession | undefined;
+    workoutId?: string | undefined;
   },
 >(input: T): T {
   const out = { ...input };
   if (out.kind === 'race') out.type = 'race';
+  // A strength session is off the bike: its own colour, no platform or workout (DECISIONS #119).
+  if (out.kind === 'strength') {
+    out.type = 'strength';
+    delete out.platform;
+    delete out.workoutId;
+  }
+  // Exercises belong to strength sessions alone; a patch that makes one into a ride drops them.
+  if (out.kind !== undefined && out.kind !== 'strength') delete out.strength;
   if ((out.kind === 'workout' || out.kind === 'race') && !out.platform) out.platform = 'zwift';
   if (out.kind === 'race' && !out.priority) out.priority = 'B';
   if (out.kind !== 'race') delete out.eventInfo;
@@ -90,6 +102,8 @@ export function normalisePatch(before: CalendarEvent, patch: CalendarEventPatch)
   });
   // A race turned into something else leaves its event details behind.
   if (out.kind !== 'race' && before.eventInfo) out.unset = [...new Set([...(out.unset ?? []), 'eventInfo' as const])];
+  // So does a strength session its exercises (DECISIONS #119).
+  if (out.kind !== 'strength' && before.strength) out.unset = [...new Set([...(out.unset ?? []), 'strength' as const])];
   return out;
 }
 
@@ -325,6 +339,7 @@ export class CalendarService {
 
   private async bodyFor(userId: string, event: CalendarEvent) {
     if (event.kind === 'race') return buildRaceEvent(event);
+    if (event.kind === 'strength') return buildStrengthEvent(event);
     if (!event.workoutId) throw new Error('This workout session has no library workout.');
     const workout = await getWorkout(this.c, userId, event.workoutId);
     if (!workout) throw new Error('Its library workout no longer exists.');

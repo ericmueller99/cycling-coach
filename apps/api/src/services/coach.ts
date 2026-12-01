@@ -581,6 +581,7 @@ export async function* sendMessage(
     createProposal: (p) => createCoachProposal(c, userId, tid, p, deps.now()),
     createWorkout: (input) => createWorkout(c, userId, input, 'coach', deps.now()),
     // Read fresh: a workout made earlier in this turn isn't in the athlete context yet.
+    strengthPrefs: async () => (await getProfile(c, userId))?.strength,
     workoutLengths: async (ids) => {
       const wanted = new Set(ids);
       const found = (await listWorkouts(c, userId)).filter((w) => wanted.has(w.id));

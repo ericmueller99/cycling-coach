@@ -1,13 +1,12 @@
 import { energyDefaults, HARD_DAY_KCAL, LIVING_FACTOR, paceNote, STEPS_AVERAGE_DAYS, stepsKcal, type ResolvedEnergySettings } from '@cycling-coach/core';
 import type { EnergyBudget, EnergyPatch } from '@cycling-coach/shared';
 import { useEffect, useId, useState } from 'react';
-import { Button, Card, ErrorNote, Segmented, Spinner, inputCls } from '../../components/ui';
+import { Button, Card, ErrorNote, Segmented, Spinner, SwitchRow, inputCls } from '../../components/ui';
 import { restDayBudget } from '../../lib/budget';
 import { fmtKcal } from '../../lib/food';
 import { etaLabel } from '../../lib/goals';
 import { useEnergy, useEnergyBudget, useEnergyMutations } from '../../lib/foodQueries';
 import { errorMessage } from '../../lib/queries';
-import { SwitchRow } from '../events/controls';
 
 // `defaultKgPerWeek` isn't edited here any more: it's only the pace of a weight goal from before paces (DECISIONS #96).
 type Draft = Pick<ResolvedEnergySettings, 'activityMode' | 'activityFactor' | 'exerciseSource' | 'protectHardDays' | 'proteinGPerKg' | 'fatGPerKg'>;

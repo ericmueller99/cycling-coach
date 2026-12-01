@@ -22,8 +22,13 @@ import {
   ZONES,
   zwiftCategory,
   isRating,
+  exercisesFor,
+  STRENGTH_PATTERN_LABEL,
+  strengthSummary,
 } from '@cycling-coach/core';
 import {
+  STRENGTH_EQUIPMENT_LABEL,
+  STRENGTH_EXPERIENCE_LABEL,
   EVENT_AIM_LABEL,
   EVENT_TYPE_SHORT,
   EVENT_WEIGHT_LABEL,
@@ -76,6 +81,37 @@ function renderAvailability({ usualWeek: w }: Profile): string {
 }
 
 /**
+ * "Strength training: on · gym · experienced · up to 2 a week · up to 45 min · prefers Tue, Thu", or
+ * nothing when it's off or never set (DECISIONS #119). Each limit is left out when the coach decides it.
+ */
+function renderStrength({ strength: st }: Profile): string | null {
+  if (!st?.enabled) return null;
+  const parts = [
+    'on',
+    st.equipment ? `equipment: ${STRENGTH_EQUIPMENT_LABEL[st.equipment].toLowerCase()}` : 'equipment not set',
+    st.experience ? STRENGTH_EXPERIENCE_LABEL[st.experience].toLowerCase() : '',
+    st.sessionsPerWeek ? `up to ${st.sessionsPerWeek} a week` : '',
+    st.minutesPerSession ? `up to ${st.minutesPerSession} min a session` : '',
+    st.days?.length ? `prefers ${st.days.map((d) => WEEKDAY_LABEL[d]).join(', ')}` : '',
+  ];
+  return `Strength training: ${parts.filter(Boolean).join(' · ')}`;
+}
+
+/** The catalog exercises they can do, for picking by id. Only when strength is on. */
+function renderStrengthExercises({ strength: st }: Profile): string[] {
+  if (!st?.enabled) return [];
+  const list = exercisesFor(st.equipment, st.experience);
+  return [
+    '',
+    '# Strength exercises (id · name · pattern · needs · targets)',
+    ...list.map(
+      (e) =>
+        `- ${e.id} · ${e.name} · ${STRENGTH_PATTERN_LABEL[e.pattern]} · ${STRENGTH_EQUIPMENT_LABEL[e.equipment].toLowerCase()}${e.level === 'experienced' ? ', experienced only' : ''} · ${e.targets}`,
+    ),
+  ];
+}
+
+/**
  * System block B: everything about the athlete that changes rarely. Rendered deterministically
  * (fixed ordering, no timestamps) so an unchanged profile renders byte-identical text — the
  * engine compares renders to decide whether the coach needs an "updated athlete context" note.
@@ -113,6 +149,8 @@ export function renderAthleteBlock(ctx: AthleteContext): string {
   // DECISIONS #103: unset and `auto` both leave the mix to the coach, and the line out.
   if (p.trainingApproach && p.trainingApproach !== 'auto') lines.push(`Training approach: ${TRAINING_APPROACH_LABEL[p.trainingApproach]}`);
   lines.push(renderAvailability(p));
+  const strength = renderStrength(p);
+  if (strength) lines.push(strength);
 
   lines.push('', '# Power bests');
   const entered = ctx.powerBests.filter((b) => b.watts);
@@ -163,6 +201,7 @@ export function renderAthleteBlock(ctx: AthleteContext): string {
       `- ${w.id} · ${w.name} · ${w.category} · ${formatWorkoutDuration(totalSec)} · ${describeMainSet(w.segments)} · ${describeTargets(w.segments, p.ftpZwift)}${w.inZwift ? ' · in Zwift' : ''}`,
     );
   }
+  lines.push(...renderStrengthExercises(p));
   return lines.join('\n');
 }
 
@@ -243,6 +282,7 @@ export function describeKind(e: Pick<CalendarEvent, 'kind' | 'platform' | 'start
     const what = e.eventInfo ? `${EVENT_TYPE_SHORT[e.eventInfo.type]} event` : e.platform === 'garmin' ? 'outdoor race' : 'Zwift race';
     return `${what}${e.startTime ? ` ${e.startTime}` : ''}${e.priority ? ` (${e.priority})` : ''}`;
   }
+  if (e.kind === 'strength') return `strength${e.startTime ? ` ${e.startTime}` : ''}`;
   return `ride${e.startTime ? ` ${e.startTime}` : ''}`;
 }
 
@@ -277,7 +317,16 @@ export function renderCalendarBlock(events: CalendarEvent[], from: IsoDate, to: 
     const dur = e.durationLabel ?? (e.durationMin ? `${e.durationMin} min` : '');
     const sync = e.kind === 'ride' ? '' : e.intervals ? (e.intervals.error ? 'sync failing' : 'on intervals.icu') : 'not yet synced';
     const flags = [e.tentative ? 'tentative' : '', describeStatus(e), sync, e.source === 'intervals' ? 'added in intervals.icu' : ''].filter(Boolean).join(', ');
-    const tail = [eventStats(e.eventInfo), e.meta, e.coachNote ? `note: ${e.coachNote}` : '', describeSessionFeedback(e, felt.get(e.id))].filter(Boolean).join(' · ');
+    const tail = [
+      eventStats(e.eventInfo),
+      e.meta,
+      // What a strength session held, so the next one can progress from it (DECISIONS #119).
+      e.strength ? `exercises: ${strengthSummary(e.strength)}` : '',
+      e.coachNote ? `note: ${e.coachNote}` : '',
+      describeSessionFeedback(e, felt.get(e.id)),
+    ]
+      .filter(Boolean)
+      .join(' · ');
     lines.push(
       `- ${e.id} · ${formatLongDay(e.date)} · ${describeKind(e)} · ${e.type} · ${e.title}${dur ? ` · ${dur}` : ''} · ${flags}${tail ? ` · ${tail}` : ''}`,
     );

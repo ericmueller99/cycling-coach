@@ -1,4 +1,4 @@
-import { describeEventInfo, workoutMetrics, zwoFileName } from '@cycling-coach/core';
+import { describeEventInfo, describeStrengthSession, STRENGTH_SPORT, workoutMetrics, zwoFileName } from '@cycling-coach/core';
 import type {
   Activity,
   ActivityInterval,
@@ -202,12 +202,12 @@ export function mapWellnessDays(raw: unknown): WellnessDay[] {
   return out;
 }
 
-/** An intervals.icu calendar event we care about: planned workouts and races. */
+/** An intervals.icu calendar event we care about: planned workouts, strength sessions and races. */
 export interface RemoteEvent {
   id: number;
   date: string;
   startTime?: string | undefined;
-  kind: 'workout' | 'race';
+  kind: 'workout' | 'race' | 'strength';
   platform: Platform;
   priority?: 'A' | 'B' | 'C' | undefined;
   name: string;
@@ -236,7 +236,8 @@ export function mapRemoteEvent(raw: unknown): RemoteEvent | null {
     id,
     date: start.slice(0, 10),
     startTime: time && time !== '00:00' ? time : undefined,
-    kind: category === 'WORKOUT' ? 'workout' : 'race',
+    // A WeightTraining workout is a strength session (DECISIONS #119), not a ride with no structure.
+    kind: category !== 'WORKOUT' ? 'race' : STRENGTH_SPORT.test(type) ? 'strength' : 'workout',
     platform: indoor ? 'zwift' : 'garmin',
     priority: category.startsWith('RACE_') ? (category.slice(5) as 'A' | 'B' | 'C') : undefined,
     name,
@@ -286,6 +287,25 @@ export function buildWorkoutEvent(event: CalendarEvent, workout: Workout, zwoXml
     moving_time: workoutMetrics(workout.segments).totalSec,
     filename: zwoFileName(workout.name),
     file_contents: zwoXml,
+    external_id: externalIdFor(event.id),
+  };
+}
+
+/**
+ * A strength session on the intervals.icu calendar (DECISIONS #119): a WeightTraining workout with no
+ * file, its exercises as text so a watch can show them. The full how-to stays in the app.
+ */
+export function buildStrengthEvent(event: CalendarEvent) {
+  const exercises = event.strength ? describeStrengthSession(event.strength) : '';
+  const description = [event.coachNote, event.meta, exercises].filter(Boolean).join('\n\n');
+  return {
+    category: 'WORKOUT',
+    start_date_local: startDateLocal(event),
+    type: 'WeightTraining',
+    name: event.title,
+    // Always sent: an update with no description would keep the old notes there.
+    description,
+    ...(event.durationMin ? { moving_time: event.durationMin * 60 } : {}),
     external_id: externalIdFor(event.id),
   };
 }

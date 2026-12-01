@@ -22,3 +22,4 @@ export * from './equipment';
 export * from './food';
 export * from './sync';
 export * from './readiness';
+export * from './strength';

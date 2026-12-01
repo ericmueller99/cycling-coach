@@ -93,7 +93,7 @@ export function sessionState(e: Pick<CalendarEvent, 'status'>): SessionState {
 export type SessionPreview = CalendarEventInput | CalendarEvent;
 
 /** Fields a change card spells out as old → new. */
-export const PREVIEW_FIELDS = ['date', 'title', 'type', 'kind', 'duration', 'startTime', 'priority', 'workoutId', 'tentative', 'meta', 'coachNote'] as const;
+export const PREVIEW_FIELDS = ['date', 'title', 'type', 'kind', 'duration', 'startTime', 'priority', 'workoutId', 'strength', 'tentative', 'meta', 'coachNote'] as const;
 export type PreviewField = (typeof PREVIEW_FIELDS)[number];
 
 export interface ChangePreview {
@@ -108,7 +108,7 @@ export interface ChangePreview {
 }
 
 const previewValue = (e: SessionPreview, f: PreviewField) =>
-  f === 'duration' ? `${e.durationMin ?? ''}|${e.durationLabel ?? ''}` : e[f];
+  f === 'duration' ? `${e.durationMin ?? ''}|${e.durationLabel ?? ''}` : f === 'strength' ? JSON.stringify(e.strength ?? null) : e[f];
 
 export const isTimeOffChange = (change: ProposalChange): change is TimeOffChange => change.op.startsWith('time_off_');
 

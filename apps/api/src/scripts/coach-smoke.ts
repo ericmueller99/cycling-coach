@@ -47,6 +47,7 @@ const ports: CoachPorts = {
   createProposal: async (p) => ({ ...p, id: 'smoke', threadId: 'smoke', itemStatus: p.items.map(() => 'pending' as const) }) as never,
   createWorkout: unused,
   workoutLengths: unused,
+  strengthPrefs: async () => undefined,
   remember: unused,
   updateMemory: unused,
   forget: unused,

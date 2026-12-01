@@ -1,7 +1,7 @@
 import { penLetters, terrains, zwiftEventTypes, type EventFilters, type EventQueryResult } from '@cycling-coach/shared';
 import { addDays, todayIn } from '@cycling-coach/core';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Chip, Segmented } from '../../components/ui';
+import { Chip, Segmented, SwitchRow } from '../../components/ui';
 import { dayOptions, LENGTH_PRESETS, POPULARITY, SERIES, TERRAIN, TIMES_OF_DAY, TYPE_STYLE, UNLOCKS, toggle, withDate, withFilter } from '../../lib/events';
 
 /**
@@ -35,32 +35,6 @@ export function CheckRow({ checked, onChange, children, right }: { checked: bool
       <span className="flex-auto">{children}</span>
       {right}
     </label>
-  );
-}
-
-export function SwitchRow({ on, onChange, label, hint, mobile }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string | undefined; mobile?: boolean | undefined }) {
-  const w = mobile ? 44 : 38;
-  const h = mobile ? 26 : 22;
-  const k = mobile ? 20 : 16;
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      onClick={() => onChange(!on)}
-      className={`flex ${mobile ? 'min-h-[52px]' : 'min-h-12'} items-center gap-2.5 border-0 bg-transparent py-1.5 text-left text-ink`}
-    >
-      <span className="flex flex-auto flex-col leading-[1.3]">
-        <span className="font-medium">{label}</span>
-        {hint && <span className="text-xs text-muted">{hint}</span>}
-      </span>
-      <span className="relative flex-none rounded-full" style={{ width: w, height: h, background: on ? '#3F6212' : '#C5CBD4' }}>
-        <span
-          className="absolute rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,.2)] transition-[left]"
-          style={{ top: (h - k) / 2, left: on ? w - k - 3 : 3, width: k, height: k }}
-        />
-      </span>
-    </button>
   );
 }
 

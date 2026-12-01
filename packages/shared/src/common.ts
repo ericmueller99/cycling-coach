@@ -6,8 +6,13 @@ export type IsoDate = z.infer<typeof isoDateSchema>;
 
 /**
  * Session types drive colour everywhere. "Tentative" is not a type —
- * it is a flag on an event that renders with race colours and a dashed border.
+ * it is a flag on an event that renders with race colours and a dashed border. `strength` belongs to
+ * strength sessions alone (DECISIONS #119).
  */
-export const sessionTypes = ['race', 'intervals', 'openers', 'endurance', 'recovery'] as const;
+export const sessionTypes = ['race', 'intervals', 'openers', 'endurance', 'recovery', 'strength'] as const;
 export const sessionTypeSchema = z.enum(sessionTypes);
 export type SessionType = z.infer<typeof sessionTypeSchema>;
+
+/** Days of the week, Monday first. */
+export const weekdays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export type Weekday = (typeof weekdays)[number];

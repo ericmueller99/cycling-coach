@@ -9,6 +9,7 @@ export * from './events';
 export * from './feedback';
 export * from './food';
 export * from './profile';
+export * from './strength';
 export * from './time-off';
 export * from './workout';
 export * from './training';

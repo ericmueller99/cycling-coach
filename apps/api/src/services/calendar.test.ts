@@ -37,6 +37,14 @@ describe('a failed push (DECISIONS #75)', () => {
 });
 
 describe('normalisePatch', () => {
+  it('keeps a strength session strength-coloured, and drops its exercises when it stops being one (DECISIONS #119)', () => {
+    const strength = { ...race, kind: 'strength', type: 'strength', platform: undefined, priority: undefined, strength: { exercises: [{ exerciseId: 'plank', sets: 3, reps: '30 s' }] } } as unknown as CalendarEvent;
+    const moved = normalisePatch(strength, { date: '2027-01-15' });
+    expect(moved).toMatchObject({ date: '2027-01-15', type: 'strength' });
+    expect(moved).not.toHaveProperty('platform');
+    expect(normalisePatch(strength, { kind: 'ride', type: 'endurance' }).unset).toContain('strength');
+  });
+
   // Regression: a move (or clearing the start time) reset an A race to B and a Garmin race to Zwift.
   it('keeps the stored priority and platform when the patch leaves them out', () => {
     expect(normalisePatch(race, { date: '2027-01-14' })).toMatchObject({ date: '2027-01-14', priority: 'A', platform: 'garmin' });

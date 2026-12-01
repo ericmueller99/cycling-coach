@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import {
   climbTimeRange,
+  closestExerciseIds,
   courseSummary,
   daysBetween,
   describeFeedback,
@@ -15,6 +16,7 @@ import {
   formatTimeRange,
   isRating,
   planHorizonEnd,
+  resolveStrength,
   sessionsInSpan,
   type Rating,
 } from '@cycling-coach/core';
@@ -63,6 +65,8 @@ import {
   type ProposalChange,
   type ProfileUpdate,
   type SessionFeedback,
+  type StrengthPrefs,
+  type StrengthSession,
   type UiBlock,
   type Workout,
   type WorkoutInput,
@@ -95,6 +99,8 @@ export interface CoachPorts {
   createWorkout(input: WorkoutInput): Promise<Workout>;
   /** The length in seconds of each of these that's in the library (not archived). Missing ids are left out. */
   workoutLengths(ids: string[]): Promise<Map<string, number>>;
+  /** The athlete's strength settings, read fresh (DECISIONS #119). Undefined when they never set them. */
+  strengthPrefs(): Promise<StrengthPrefs | undefined>;
   remember(input: MemoryInput): Promise<Memory | { error: string }>;
   updateMemory(memoryId: string, patch: MemoryPatch): Promise<MemoryUpdate | { error: string } | null>;
   forget(memoryId: string): Promise<Memory | null>;
@@ -429,6 +435,53 @@ const missingWorkouts = (ids: string[]) =>
   `Nothing was shown to the athlete: ${ids.join(', ')} ${ids.length === 1 ? 'is' : 'are'} not in their workout library. ` +
   'Use ids from the workout library in your context, or call create_workout first and use the id it returns.';
 
+/** A plan item, calendar addition or update that may be a strength session. */
+interface StrengthRef {
+  kind?: string | undefined;
+  type?: string | undefined;
+  durationMin?: number | undefined;
+  strength?: StrengthSession | undefined;
+}
+
+/**
+ * Strength sessions (DECISIONS #119) need the athlete's strength switched on, exercises, catalog ids
+ * that exist, and a length. Returns what the coach is told when they don't, or the items with each
+ * exercise named from the catalog and the `strength` colour set.
+ */
+async function fitStrength<T extends StrengthRef>(items: T[], ports: CoachPorts): Promise<{ error: string } | { items: T[] }> {
+  const isStrength = (i: T) => i.kind === 'strength' || i.strength !== undefined;
+  if (!items.some(isStrength)) return { items };
+  const prefs = await ports.strengthPrefs();
+  if (!prefs?.enabled) {
+    return {
+      error:
+        'Nothing was shown to the athlete: strength training is switched off in their profile, so plan no strength sessions. ' +
+        'If they want strength work, offer to switch it on with propose_profile_update (strength), and plan it once they have.',
+    };
+  }
+  const problems: string[] = [];
+  const out = items.map((i) => {
+    if (!isStrength(i)) return i;
+    if (!i.strength) {
+      problems.push('a strength session needs strength.exercises');
+      return i;
+    }
+    if (i.kind === 'strength' && !i.durationMin) problems.push('a strength session needs durationMin');
+    const resolved = resolveStrength(i.strength);
+    if (!resolved.ok) {
+      for (const id of resolved.unknownIds) problems.push(`"${id}" is not in the exercise catalog (closest: ${closestExerciseIds(id).join(', ')})`);
+      return i;
+    }
+    return { ...i, strength: resolved.session, ...(i.kind === 'strength' ? { type: 'strength' } : {}) };
+  });
+  if (problems.length) {
+    return {
+      error: `Nothing was shown to the athlete: ${[...new Set(problems)].join('; ')}. Use exerciseId values from the strength exercises in your context, or a custom exercise with a name and howTo.`,
+    };
+  }
+  return { items: out };
+}
+
 export const COACH_TOOLS = [
   defineTool({
     name: 'get_recent_activities',
@@ -661,7 +714,7 @@ export const COACH_TOOLS = [
     name: 'propose_plan',
     tier: 'build',
     description:
-      "Show the athlete a plan card of dated sessions they can add to their calendar one by one or all at once. Nothing is written until they confirm. Use for any multi-day plan or a recommended session for a specific day. Plans come in blocks of two weeks: workouts and rides go no later than the planning horizon in the context message. Each item has a kind: 'workout' = a structured workout from their library (workoutId required — call create_workout first for a new one; platform 'zwift'; its duration is the workout's length); 'race' = a scheduled race: a Zwift race (type 'race', startTime HH:mm when known, priority A/B/C, default B), or a real-world event ridden outdoors (platform 'garmin', with eventInfo: type, distanceKm, ascentM, location, url as known) — races and events can be any distance ahead; 'ride' = any other planned ride (Z2, group ride, eFondo, recovery spin) named for what it is. Workouts and races sync to their intervals.icu calendar and from there to Zwift once they add them; rides stay in this app.",
+      "Show the athlete a plan card of dated sessions they can add to their calendar one by one or all at once. Nothing is written until they confirm. Use for any multi-day plan or a recommended session for a specific day. Plans come in blocks of two weeks: workouts and rides go no later than the planning horizon in the context message. Each item has a kind: 'workout' = a structured workout from their library (workoutId required — call create_workout first for a new one; platform 'zwift'; its duration is the workout's length); 'race' = a scheduled race: a Zwift race (type 'race', startTime HH:mm when known, priority A/B/C, default B), or a real-world event ridden outdoors (platform 'garmin', with eventInfo: type, distanceKm, ascentM, location, url as known) — races and events can be any distance ahead; 'ride' = any other planned ride (Z2, group ride, eFondo, recovery spin) named for what it is; 'strength' = a strength session off the bike, only when their strength training is on: type 'strength', durationMin, and strength.exercises in order, each an exerciseId from the strength exercises in your context with sets, reps (\"8\", \"8/leg\", \"30 s\"), and optional load (\"RPE 7\", \"bodyweight\"), restSec and note, or rarely a custom exercise with name and howTo steps instead of an exerciseId. Workouts, races and strength sessions sync to their intervals.icu calendar (workouts and races on to Zwift) once they add them; rides stay in this app.",
     schema: z.object({
       title: z.string().describe('Card heading, e.g. "Proposed plan".'),
       subtitle: z.string().optional().describe('e.g. "Oct 29 – Nov 8 · Zwift FTP 280 W · Z2 155–210 W".'),
@@ -676,13 +729,15 @@ export const COACH_TOOLS = [
       if (late.length) return { content: horizonRefusal(late.map((i) => i.date), horizon), isError: true };
       const fitted = await fitToWorkouts(items, ports);
       if ('missing' in fitted) return { content: missingWorkouts(fitted.missing), isError: true };
+      const strong = await fitStrength(fitted.items, ports);
+      if ('error' in strong) return { content: strong.error, isError: true };
       const proposal = await ports.createProposal({
         kind: 'plan',
         toolUseId,
         title,
         ...(subtitle ? { subtitle } : {}),
         ...(replaces ? { replaces } : {}),
-        items: fitted.items,
+        items: strong.items,
       });
       return {
         content: `Plan card shown to the athlete with ${items.length} sessions (proposal ${proposal.id}). Not on the calendar until they add them.`,
@@ -695,7 +750,7 @@ export const COACH_TOOLS = [
     name: 'propose_calendar_changes',
     tier: 'build',
     description:
-      'Propose changes to sessions already on the calendar (move, update, remove) or single additions. Uses event ids from the calendar context. Workouts and rides can only go up to the planning horizon in the context message; races and events can go any distance ahead. The athlete confirms before anything changes.',
+      'Propose changes to sessions already on the calendar (move, update, remove) or single additions. Uses event ids from the calendar context. Workouts, rides and strength sessions can only go up to the planning horizon in the context message; races and events can go any distance ahead. To change a strength session\'s exercises, update it with the whole new strength object. The athlete confirms before anything changes.',
     schema: z.object({
       title: z.string().describe('Short heading, e.g. "Swap Thursday and Friday".'),
       changes: z.array(calendarChangeSchema).min(1).max(20),
@@ -717,13 +772,35 @@ export const COACH_TOOLS = [
         }
       }
       if (late.length) return { content: horizonRefusal(late, horizon), isError: true };
+      // A session doesn't turn into strength or out of it: that's a different session (DECISIONS #119).
+      for (const c of changes) {
+        if (c.op !== 'update' || c.patch.kind === undefined) continue;
+        const was = await ports.getCalendarEvent(c.eventId);
+        if (was && (was.kind === 'strength') !== (c.patch.kind === 'strength')) {
+          return {
+            content: `Nothing was shown to the athlete: ${c.eventId} can't change between a strength session and a ride. Remove it and add the new session in the same card instead.`,
+            isError: true,
+          };
+        }
+      }
       // Additions and updates that set a workout: it must exist, and the session takes its length.
       const refs = changes.flatMap((c) => (c.op === 'add' ? [c.event as WorkoutRef] : c.op === 'update' && c.patch.workoutId ? [c.patch as WorkoutRef] : []));
       const fitted = await fitToWorkouts(refs, ports);
       if ('missing' in fitted) return { content: missingWorkouts(fitted.missing), isError: true };
       let next = 0;
-      const items = changes.map((c) =>
+      const withWorkouts = changes.map((c) =>
         c.op === 'add' ? { ...c, event: fitted.items[next++] as typeof c.event } : c.op === 'update' && c.patch.workoutId ? { ...c, patch: fitted.items[next++] as typeof c.patch } : c,
+      );
+      // Then strength: switched on, with exercises from the catalog (DECISIONS #119).
+      const isStrength = (c: (typeof withWorkouts)[number]) => c.op === 'add' || (c.op === 'update' && (c.patch.strength !== undefined || c.patch.kind === 'strength'));
+      const strong = await fitStrength(
+        withWorkouts.flatMap((c) => (!isStrength(c) ? [] : c.op === 'add' ? [c.event as StrengthRef] : c.op === 'update' ? [c.patch as StrengthRef] : [])),
+        ports,
+      );
+      if ('error' in strong) return { content: strong.error, isError: true };
+      next = 0;
+      const items = withWorkouts.map((c) =>
+        !isStrength(c) ? c : c.op === 'add' ? { ...c, event: strong.items[next++] as typeof c.event } : c.op === 'update' ? { ...c, patch: strong.items[next++] as typeof c.patch } : c,
       );
       const proposal = await ports.createProposal({
         kind: 'calendar_changes',
@@ -793,7 +870,7 @@ export const COACH_TOOLS = [
   defineTool({
     name: 'propose_profile_update',
     description:
-      'Propose updating the athlete’s FTP, their monthly Zwift weight, their training preference (steady, committed or all_in), their training approach (auto, polarized, pyramidal or sweet_spot; auto hands the mix back to you), or a power best they report (e.g. an outdoor effort intervals.icu doesn’t have). Body weight is synced from intervals.icu and is not proposed. Shown as a confirm card; nothing changes until they accept.',
+      'Propose updating the athlete’s FTP, their monthly Zwift weight, their training preference (steady, committed or all_in), their training approach (auto, polarized, pyramidal or sweet_spot; auto hands the mix back to you), a power best they report (e.g. an outdoor effort intervals.icu doesn’t have), or their strength training settings (the whole object: enabled, and sessionsPerWeek, minutesPerSession, equipment bodyweight/home/gym, experience new/experienced and days only as they set them). Body weight is synced from intervals.icu and is not proposed. Shown as a confirm card; nothing changes until they accept.',
     schema: profileUpdateSchema,
     source: 'app',
     strict: false,

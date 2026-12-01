@@ -16,6 +16,7 @@ import { AddRideFromDay, SessionRideList } from './grouping';
 import { askCoachPrompt, intervalsUrl, PANEL } from './shared';
 import { ZwiftRouteCard } from './zwift-route';
 import { RideBikes } from './RideBike';
+import { StrengthExercises } from './strength';
 
 /** Result banner colours and wording by compliance band. */
 const BAND: Record<SessionCompliance['band'], { word: string; bg: string; border: string; fg: string }> = {
@@ -157,6 +158,7 @@ export function CompletedPanel({
       {grouped && <SessionRideList event={event} rides={result.data?.rides ?? rides} />}
       <RideBikes rides={rides} />
       <ZwiftRouteCard event={event} />
+      {event.strength && <StrengthExercises strength={event.strength} />}
       {event.coachNote && (
         <div className="rounded-[10px] border border-accent-line bg-accent-tint-2 p-3 text-[13px] whitespace-pre-wrap">
           <div className="mb-1 text-xs font-semibold text-accent-ink">{event.source === 'coach' ? 'Coach note' : 'Notes'}</div>
@@ -164,8 +166,8 @@ export function CompletedPanel({
         </div>
       )}
       <FeedbackCard target={{ eventId: event.id }} feedback={feedback} />
-      <div className="text-xs text-muted">Your rating goes to the coach with this ride. Ask for a read whenever you like.</div>
-      <AddRideFromDay event={event} rides={dayRides} title="Ridden in pieces? Add another ride from this day" />
+      <div className="text-xs text-muted">Your rating goes to the coach with this {event.kind === 'strength' ? 'session' : 'ride'}. Ask for a read whenever you like.</div>
+      {event.kind !== 'strength' && <AddRideFromDay event={event} rides={dayRides} title="Ridden in pieces? Add another ride from this day" />}
     </>
   );
 

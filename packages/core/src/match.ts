@@ -1,5 +1,5 @@
-import type { SessionType } from '@cycling-coach/shared';
-import { CYCLING_SPORT } from './rides';
+import type { SessionKind, SessionType } from '@cycling-coach/shared';
+import { CYCLING_SPORT, STRENGTH_SPORT } from './rides';
 
 export interface MatchableEvent {
   id: string;
@@ -17,7 +17,7 @@ export interface MatchableEvent {
   /** A real-world event's distance, so its ride can be told by length rather than name (DECISIONS #98). */
   distanceKm?: number | undefined;
   /** `race` holds out for its race ride whatever its colour `type` (DECISIONS #117). */
-  kind?: 'workout' | 'race' | 'ride' | undefined;
+  kind?: SessionKind | undefined;
   /** The Zwift route a race follows, by its lengths: the race's distance when it has no `distanceKm` (DECISIONS #117). */
   route?: { lapKm: number; leadinKm: number; laps?: number | undefined } | undefined;
 }
@@ -68,7 +68,14 @@ function looksLikeRace(e: MatchableEvent, a: MatchableActivity): boolean {
   return raceName(a.name);
 }
 
+/** A strength session takes strength activities, and every other session takes rides (DECISIONS #119). */
+function fits(e: MatchableEvent, a: MatchableActivity): boolean {
+  return e.kind === 'strength' ? STRENGTH_SPORT.test(a.sportType) : CYCLING_SPORT.test(a.sportType);
+}
+
 function score(e: MatchableEvent, a: MatchableActivity): number {
+  // A strength session goes by length alone: there's no name or race to read.
+  if (e.kind === 'strength') return e.durationMin ? 1 - Math.min(1, Math.abs(a.movingSec / 60 - e.durationMin) / e.durationMin) : 0;
   const raceSession = isRaceSession(e);
   const isRace = raceSession ? looksLikeRace(e, a) : raceName(a.name);
   let s = 0;
@@ -110,7 +117,8 @@ function holdsOutForRace(e: MatchableEvent, paired: MatchableActivity, rides: re
 }
 
 /**
- * Pair completed rides with planned sessions on the same local day.
+ * Pair completed rides with planned sessions on the same local day. A strength session pairs with a
+ * strength activity (WeightTraining and the like) instead, and a ride never pairs with it (DECISIONS #119).
  *
  * intervals.icu's own pairing (`pairedEventId`) wins, except that a race session holds out for a
  * ride that looks like the race (see `holdsOutForRace`). Everything else is matched greedily by
@@ -125,16 +133,17 @@ export function matchActivities(
 ): { eventId: string; activityId: string }[] {
   const taken = new Set(events.flatMap((e) => [e.activityId, ...(e.extraActivityIds ?? [])]).filter(Boolean));
   const open = events.filter((e) => (e.status === 'planned' || e.status === 'missed') && !e.activityId);
-  const rides = activities.filter((a) => CYCLING_SPORT.test(a.sportType) && !taken.has(a.id));
+  const candidates = activities.filter((a) => (CYCLING_SPORT.test(a.sportType) || STRENGTH_SPORT.test(a.sportType)) && !taken.has(a.id));
+  const rides = candidates.filter((a) => CYCLING_SPORT.test(a.sportType));
 
   const out: { eventId: string; activityId: string }[] = [];
   const usedEvents = new Set<string>();
   const usedActivities = new Set<string>();
 
-  for (const a of rides) {
+  for (const a of candidates) {
     if (a.pairedEventId === undefined) continue;
     const e = open.find((x) => x.intervalsEventId === a.pairedEventId && !x.ignoredActivityIds?.includes(a.id));
-    if (!e || usedEvents.has(e.id) || holdsOutForRace(e, a, rides, today)) continue;
+    if (!e || usedEvents.has(e.id) || !fits(e, a) || holdsOutForRace(e, a, rides, today)) continue;
     usedEvents.add(e.id);
     usedActivities.add(a.id);
     out.push({ eventId: e.id, activityId: a.id });
@@ -143,8 +152,8 @@ export function matchActivities(
   const pairs: { eventId: string; activityId: string; score: number }[] = [];
   for (const e of open) {
     if (usedEvents.has(e.id)) continue;
-    for (const a of rides) {
-      if (usedActivities.has(a.id) || a.startLocal.slice(0, 10) !== e.date || e.ignoredActivityIds?.includes(a.id)) continue;
+    for (const a of candidates) {
+      if (usedActivities.has(a.id) || a.startLocal.slice(0, 10) !== e.date || e.ignoredActivityIds?.includes(a.id) || !fits(e, a)) continue;
       const s = score(e, a);
       if (s >= 0) pairs.push({ eventId: e.id, activityId: a.id, score: s });
     }

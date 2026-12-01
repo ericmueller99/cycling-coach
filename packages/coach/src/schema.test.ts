@@ -67,7 +67,7 @@ describe('strict tool schemas', () => {
     const workout = JSON.stringify(TOOL_DEFINITIONS.find((t) => t.name === 'create_workout')!.input_schema);
     expect(workout).toContain('"const":"repeat"');
     const plan = JSON.stringify(TOOL_DEFINITIONS.find((t) => t.name === 'propose_plan')!.input_schema);
-    expect(plan).toContain('"enum":["race","intervals","openers","endurance","recovery"]');
+    expect(plan).toContain('"enum":["race","intervals","openers","endurance","recovery","strength"]');
   });
 
   it('lets plan and change cards name the card they revise, optionally', () => {

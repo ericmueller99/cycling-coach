@@ -1,4 +1,4 @@
-import { sessionState } from '@cycling-coach/core';
+import { canAddRide, sessionState } from '@cycling-coach/core';
 import type { CalendarActivity, CalendarEvent } from '@cycling-coach/shared';
 import { Button, ErrorNote } from '../../components/ui';
 import { errorMessage, useCalendarMutations } from '../../lib/queries';
@@ -24,7 +24,8 @@ export function AddToSession({
   onAdded?: ((eventId: string) => void) | undefined;
 }) {
   const { addRide } = useCalendarMutations();
-  const open = sessions.filter((e) => e.status !== 'skipped');
+  // A ride goes into a ride session, a strength activity into a strength one (DECISIONS #119).
+  const open = sessions.filter((e) => e.status !== 'skipped' && canAddRide(e, activity).ok);
   if (!open.length) return null;
   return (
     <section aria-label="Add to a planned session" className="flex flex-col gap-1.5">
@@ -55,12 +56,14 @@ export function AddToSession({
 /** On a session: the day's unplanned rides, each with Add. */
 export function AddRideFromDay({ event, rides, title }: { event: CalendarEvent; rides: readonly CalendarActivity[]; title: string }) {
   const { addRide } = useCalendarMutations();
-  if (event.status === 'skipped' || !rides.length) return null;
+  // Only what this session can take: rides for a ride, strength activities for strength (DECISIONS #119).
+  const offered = rides.filter((a) => canAddRide(event, a).ok);
+  if (event.status === 'skipped' || !offered.length) return null;
   return (
-    <section aria-label="Add a ride from this day" className="flex flex-col gap-1.5">
+    <section aria-label={title} className="flex flex-col gap-1.5">
       <div className="text-[13px] font-semibold">{title}</div>
       <div className="overflow-hidden rounded-[10px] border border-line bg-surface">
-        {rides.map((a) => (
+        {offered.map((a) => (
           <div key={a.id} className={ROW}>
             <span className="flex-none font-mono text-xs text-muted">{rideTime(a)}</span>
             <span className="min-w-0 flex-auto truncate">

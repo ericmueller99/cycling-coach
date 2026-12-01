@@ -1,6 +1,6 @@
 import { STANDARD_COOLDOWN, STANDARD_WARMUP, buildZwo } from '@cycling-coach/core';
 import { describe, expect, it } from 'vitest';
-import { buildRaceEvent, buildWorkoutEvent, hiddenActivityIds, mapActivity, mapCurvePoints, mapInterval, mapPowerCurves, mapRemoteEvent, mapWellnessDays } from './map';
+import { buildRaceEvent, buildStrengthEvent, buildWorkoutEvent, hiddenActivityIds, mapActivity, mapCurvePoints, mapInterval, mapPowerCurves, mapRemoteEvent, mapWellnessDays } from './map';
 
 /** A plain 6 × 3 min VO2 session (63 min). */
 const VO2_6X3 = {
@@ -228,5 +228,35 @@ describe('energy fields', () => {
   it('maps activity tags for #tag search', () => {
     expect(mapActivity({ id: 'i1', start_date_local: '2026-10-24T09:00:00', moving_time: 60, tags: ['zrl', 3] })?.tags).toEqual(['zrl']);
     expect(mapActivity({ id: 'i1', start_date_local: '2026-10-24T09:00:00', moving_time: 60, tags: [] })?.tags).toBeUndefined();
+  });
+});
+
+describe('strength sessions on intervals.icu (DECISIONS #119)', () => {
+  const strength = {
+    id: 's1',
+    date: '2026-11-10',
+    startTime: '07:00',
+    kind: 'strength' as const,
+    type: 'strength' as const,
+    title: 'Lower body + core',
+    tentative: false,
+    status: 'planned' as const,
+    source: 'coach' as const,
+    durationMin: 30,
+    coachNote: 'Easy day: keep it at RPE 7.',
+    strength: { focus: 'Single-leg strength', exercises: [{ exerciseId: 'bulgarian-split-squat', name: 'Bulgarian split squat', sets: 3, reps: '8/leg', restSec: 90 }] },
+  };
+
+  it('pushes a WeightTraining workout with the exercises as text and no file', () => {
+    const body = buildStrengthEvent(strength);
+    expect(body).toMatchObject({ category: 'WORKOUT', type: 'WeightTraining', name: 'Lower body + core', moving_time: 1800, start_date_local: '2026-11-10T07:00:00', external_id: 'cycling-coach:s1' });
+    expect(body).not.toHaveProperty('file_contents');
+    expect(body.description).toContain('Easy day: keep it at RPE 7.\n\nSingle-leg strength\n1. Bulgarian split squat 3 × 8/leg · rest 90 s');
+  });
+
+  it('imports a WeightTraining workout as a strength session, not a ride', () => {
+    const raw = { id: 9, start_date_local: '2026-11-12T00:00:00', category: 'WORKOUT', type: 'WeightTraining', name: 'Gym' };
+    expect(mapRemoteEvent(raw)).toMatchObject({ id: 9, kind: 'strength', date: '2026-11-12' });
+    expect(mapRemoteEvent({ ...raw, type: 'VirtualRide' })).toMatchObject({ kind: 'workout' });
   });
 });

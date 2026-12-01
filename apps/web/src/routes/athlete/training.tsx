@@ -1,12 +1,32 @@
-import { TRAINING_APPROACH_BLURB, TRAINING_APPROACH_LABEL, trainingApproaches, TRAINING_PREFERENCE_BLURB, TRAINING_PREFERENCE_LABEL, trainingPreferences, WEEKDAY_LABEL, weekdays, type Profile, type UsualWeek } from '@cycling-coach/shared';
+import {
+  STRENGTH_EQUIPMENT_BLURB,
+  STRENGTH_EQUIPMENT_LABEL,
+  STRENGTH_EXPERIENCE_LABEL,
+  strengthEquipment,
+  strengthExperience,
+  TRAINING_APPROACH_BLURB,
+  TRAINING_APPROACH_LABEL,
+  trainingApproaches,
+  TRAINING_PREFERENCE_BLURB,
+  TRAINING_PREFERENCE_LABEL,
+  trainingPreferences,
+  WEEKDAY_LABEL,
+  weekdays,
+  type Profile,
+  type StrengthPrefs,
+  type UsualWeek,
+  type Weekday,
+} from '@cycling-coach/shared';
 import { useEffect, useState } from 'react';
-import { Button, Card, ErrorNote, SectionLabel } from '../../components/ui';
+import { Button, Card, Chip, ErrorNote, SectionLabel, SwitchRow } from '../../components/ui';
 import { errorMessage, useProfileMutations } from '../../lib/queries';
 import { inputCls } from './shared';
 
+const dayCls = (on: boolean) => `min-h-10 min-w-11 rounded-lg border-[1.5px] px-2 text-[13px] font-semibold text-ink ${on ? 'border-accent-ring bg-accent-tint' : 'border-line-strong bg-surface'}`;
+
 const choiceCls = (on: boolean) => `min-h-11 rounded-[10px] border-2 px-3 py-2 text-left text-ink ${on ? 'border-accent-ring bg-accent-tint' : 'border-line bg-surface'}`;
 
-/** How hard they want to go, what kind of training, and when they can ride. All optional (DECISIONS #86, #103). */
+/** How hard they want to go, what kind of training, when they can ride, and strength. All optional (DECISIONS #86, #103, #119). */
 export function TrainingCard({ profile }: { profile: Profile }) {
   const { saveProfile } = useProfileMutations();
   const saved = profile.usualWeek;
@@ -75,7 +95,7 @@ export function TrainingCard({ profile }: { profile: Profile }) {
                   type="button"
                   aria-pressed={on}
                   onClick={() => toggleDay(d)}
-                  className={`min-h-10 min-w-11 rounded-lg border-[1.5px] px-2 text-[13px] font-semibold text-ink ${on ? 'border-accent-ring bg-accent-tint' : 'border-line-strong bg-surface'}`}
+                  className={dayCls(on)}
                 >
                   {WEEKDAY_LABEL[d]}
                 </button>
@@ -101,7 +121,121 @@ export function TrainingCard({ profile }: { profile: Profile }) {
       ) : (
         <div className="text-xs text-muted">Your coach asks when it needs to, so your week can change as much as it likes.</div>
       )}
+      <StrengthSettings profile={profile} />
       {saveProfile.error && <ErrorNote>{errorMessage(saveProfile.error)}</ErrorNote>}
     </Card>
   );
+}
+
+const SESSIONS_A_WEEK = [1, 2, 3] as const;
+const MINUTES = [20, 30, 45, 60] as const;
+
+/** The settings without the switch, so a draft can be compared with what's saved. */
+const settingsKey = (st: Omit<StrengthPrefs, 'enabled'>) =>
+  JSON.stringify([st.equipment ?? null, st.experience ?? null, st.sessionsPerWeek ?? null, st.minutesPerSession ?? null, st.days ?? []]);
+
+/**
+ * Strength training (DECISIONS #119): the switch saves at once; the settings are limits the coach
+ * plans within, saved together. Switching off keeps them for next time.
+ */
+function StrengthSettings({ profile }: { profile: Profile }) {
+  const { saveProfile } = useProfileMutations();
+  const saved = profile.strength;
+  const on = !!saved?.enabled;
+  const [draft, setDraft] = useState<Omit<StrengthPrefs, 'enabled'>>(saved ?? {});
+  useEffect(() => setDraft(saved ?? {}), [saved]);
+  const set = (p: Partial<Omit<StrengthPrefs, 'enabled'>>) => setDraft((d) => compactPrefs({ ...d, ...p }));
+  const dirty = settingsKey(draft) !== settingsKey(saved ?? {});
+  const save = (enabled: boolean) => saveProfile.mutate({ ...profile, strength: compactPrefs({ ...draft, enabled }) });
+  const toggleDay = (d: Weekday) => {
+    const days = weekdays.filter((w) => (w === d ? !draft.days?.includes(d) : draft.days?.includes(w)));
+    set({ days: days.length ? days : undefined });
+  };
+
+  return (
+    <>
+      <SectionLabel>Strength training</SectionLabel>
+      <SwitchRow
+        on={on}
+        onChange={save}
+        label="Add strength training to my plan"
+        hint="Your coach fits strength work for cyclists around your rides, and decides how much you need."
+      />
+      {on && (
+        <div className="flex flex-col gap-3">
+          <div role="group" aria-label="Where you train" className="flex flex-col gap-1.5">
+            <span className="text-xs text-muted">Where you train</span>
+            <div className="grid grid-cols-3 gap-2 mobile:grid-cols-1">
+              {strengthEquipment.map((e) => (
+                <button key={e} type="button" aria-pressed={draft.equipment === e} onClick={() => set({ equipment: draft.equipment === e ? undefined : e })} className={choiceCls(draft.equipment === e)}>
+                  <span className="block font-semibold">{STRENGTH_EQUIPMENT_LABEL[e]}</span>
+                  <span className="block text-xs text-muted">{STRENGTH_EQUIPMENT_BLURB[e]}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div role="group" aria-label="Experience" className="flex flex-col gap-1.5">
+            <span className="text-xs text-muted">Experience</span>
+            <div className="grid grid-cols-2 gap-2">
+              {strengthExperience.map((x) => (
+                <button key={x} type="button" aria-pressed={draft.experience === x} onClick={() => set({ experience: draft.experience === x ? undefined : x })} className={`${choiceCls(draft.experience === x)} font-semibold`}>
+                  {STRENGTH_EXPERIENCE_LABEL[x]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div role="group" aria-label="Sessions a week, at most" className="flex flex-col gap-1.5">
+            <span className="text-xs text-muted">Sessions a week, at most</span>
+            <div className="flex flex-wrap gap-1.5">
+              <Chip on={draft.sessionsPerWeek === undefined} onClick={() => set({ sessionsPerWeek: undefined })}>
+                Coach decides
+              </Chip>
+              {SESSIONS_A_WEEK.map((n) => (
+                <Chip key={n} on={draft.sessionsPerWeek === n} onClick={() => set({ sessionsPerWeek: n })}>
+                  {n}
+                </Chip>
+              ))}
+            </div>
+          </div>
+          <div role="group" aria-label="Time per session, at most" className="flex flex-col gap-1.5">
+            <span className="text-xs text-muted">Time per session, at most</span>
+            <div className="flex flex-wrap gap-1.5">
+              <Chip on={draft.minutesPerSession === undefined} onClick={() => set({ minutesPerSession: undefined })}>
+                Coach decides
+              </Chip>
+              {MINUTES.map((m) => (
+                <Chip key={m} on={draft.minutesPerSession === m} onClick={() => set({ minutesPerSession: m })}>
+                  {m} min
+                </Chip>
+              ))}
+            </div>
+          </div>
+          <div role="group" aria-label="Days that suit strength" className="flex flex-col gap-1.5">
+            <span className="text-xs text-muted">Days that suit (optional)</span>
+            <div className="flex flex-wrap gap-1.5">
+              {weekdays.map((d) => {
+                const picked = !!draft.days?.includes(d);
+                return (
+                  <button key={d} type="button" aria-pressed={picked} onClick={() => toggleDay(d)} className={dayCls(picked)}>
+                    {WEEKDAY_LABEL[d]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button variant={dirty ? 'primary' : 'neutral'} size="sm" disabled={!dirty || saveProfile.isPending} onClick={() => save(true)}>
+              {saveProfile.isPending ? 'Saving…' : dirty ? 'Save' : 'Saved'}
+            </Button>
+            <span className="text-xs text-muted">These are limits, not targets. Your coach may plan less, and says why.</span>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Drops unset settings, so the saved object only holds what was chosen. */
+function compactPrefs<T extends Partial<StrengthPrefs>>(st: T): T {
+  return Object.fromEntries(Object.entries(st).filter(([, v]) => v !== undefined)) as T;
 }

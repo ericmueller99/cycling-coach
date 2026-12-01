@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isoDateSchema, sessionTypeSchema } from './common';
+import { strengthSessionSchema } from './strength';
 
 /**
  * `missed` is set automatically once a planned session's day has passed with no matching ride;
@@ -12,8 +13,10 @@ export const eventStatuses = ['planned', 'done', 'skipped', 'missed'] as const;
  * - `workout` — structured, from the library; `platform` says where it's ridden. Syncs to intervals.icu.
  * - `race` — a scheduled race (Zwift for now). Syncs to intervals.icu as a race event.
  * - `ride` — anything else planned (Z2, group ride, eFondo, recovery spin). Stays in this app.
+ * - `strength` — a strength session off the bike, with its exercises (DECISIONS #119). Syncs to
+ *   intervals.icu as WeightTraining.
  */
-export const sessionKinds = ['workout', 'race', 'ride'] as const;
+export const sessionKinds = ['workout', 'race', 'ride', 'strength'] as const;
 export const sessionKindSchema = z.enum(sessionKinds);
 export type SessionKind = z.infer<typeof sessionKindSchema>;
 
@@ -134,17 +137,25 @@ const calendarEventFields = z.object({
   zwiftLaps: z.number().int().min(1).max(50).optional(),
   /** A real-world event's details (DECISIONS #98). Races only. */
   eventInfo: eventInfoSchema.optional(),
+  /** A strength session's exercises (DECISIONS #119). Strength sessions only. */
+  strength: strengthSessionSchema.optional(),
 });
 
 /** Creation adds the defaults and the cross-field rules. */
 const creationDefaults = { kind: sessionKindSchema.default('ride'), tentative: z.boolean().default(false) };
 
-function creationRules(e: { kind: string; workoutId?: string | undefined; eventInfo?: unknown }, ctx: z.RefinementCtx) {
+function creationRules(e: { kind: string; workoutId?: string | undefined; eventInfo?: unknown; strength?: unknown }, ctx: z.RefinementCtx) {
   if (e.kind === 'workout' && !e.workoutId) {
     ctx.addIssue({ code: 'custom', path: ['workoutId'], message: 'A workout session needs a library workoutId (create_workout first).' });
   }
   if (e.eventInfo && e.kind !== 'race') {
     ctx.addIssue({ code: 'custom', path: ['eventInfo'], message: 'Only a race carries event details (kind "race").' });
+  }
+  if (e.strength && e.kind !== 'strength') {
+    ctx.addIssue({ code: 'custom', path: ['strength'], message: 'Only a strength session carries exercises (kind "strength").' });
+  }
+  if (e.kind === 'strength' && e.workoutId) {
+    ctx.addIssue({ code: 'custom', path: ['workoutId'], message: 'A strength session has exercises, not a library workout.' });
   }
 }
 
@@ -186,8 +197,11 @@ export const calendarEventSchema = calendarEventFields.extend({
 });
 export type CalendarEvent = z.infer<typeof calendarEventSchema>;
 
-/** Optional fields an edit can clear (an empty start time, deleted notes, a stale range label). */
-export const clearableEventFields = ['startTime', 'coachNote', 'meta', 'durationMin', 'durationLabel', 'eventInfo', 'zwiftRouteId', 'zwiftLaps'] as const;
+/**
+ * Optional fields an edit can clear (an empty start time, deleted notes, a stale range label). `strength`
+ * goes when a strength session becomes something else (DECISIONS #119).
+ */
+export const clearableEventFields = ['startTime', 'coachNote', 'meta', 'durationMin', 'durationLabel', 'eventInfo', 'zwiftRouteId', 'zwiftLaps', 'strength'] as const;
 export type ClearableEventField = (typeof clearableEventFields)[number];
 
 export const calendarEventPatchSchema = calendarEventFields.partial().extend({
@@ -211,7 +225,7 @@ export const calendarRangeQuerySchema = z.object({ from: isoDateSchema, to: isoD
 export const calendarDeleteQuerySchema = z.object({ goal: z.literal('remove').optional() });
 
 /** Kinds that live on the intervals.icu calendar too. */
-export const syncedKinds: readonly SessionKind[] = ['workout', 'race'];
+export const syncedKinds: readonly SessionKind[] = ['workout', 'race', 'strength'];
 
 /** Group a same-day ride into a session (the user's action only). */
 export const sessionRideInputSchema = z.object({ activityId: z.string().min(1) });

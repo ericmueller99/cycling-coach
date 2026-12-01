@@ -254,6 +254,11 @@ export class IntervalsSync {
     if (r.kind === 'race') {
       return createEvent(this.c, userId, { ...base, kind: 'race', type: 'race', priority: r.priority ?? 'B' }, { source: 'intervals', intervals: link }, now);
     }
+    if (r.kind === 'strength') {
+      // Added in intervals.icu: its notes stay as the note, with no exercises of ours (DECISIONS #119).
+      const { platform: _platform, ...rest } = base;
+      return createEvent(this.c, userId, { ...rest, kind: 'strength', type: 'strength' }, { source: 'intervals', intervals: link }, now);
+    }
     const workout = await this.workoutFor(userId, r, undefined, now);
     // A planned workout with no structure we can read becomes a plain ride, still linked.
     return createEvent(

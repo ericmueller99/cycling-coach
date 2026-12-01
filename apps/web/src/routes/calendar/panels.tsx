@@ -1,6 +1,5 @@
 import { canDeleteSession, describeMainSet, isEventSession, sessionState, formatLongDay, formatStepDuration, formatWorkoutDuration, workoutMetrics } from '@cycling-coach/core';
 import {
-  sessionTypes,
   type CalendarActivity,
   type CalendarEvent,
   type CalendarEventInput,
@@ -23,7 +22,7 @@ import { ZoneChart } from '../../components/ZoneChart';
 import { downloadZwo } from '../../lib/api';
 import { errorMessage, useCalendarMutations, useWorkout, useWorkouts, useZwiftFeature } from '../../lib/queries';
 import { parseLaps } from '../../lib/zwiftRoute';
-import { SESSION_STYLE, durationText, kindLabel, sessionTypeFor } from '../../lib/session';
+import { RIDE_TYPES, SESSION_STYLE, durationText, kindLabel, sessionTypeFor } from '../../lib/session';
 import { CompletedPanel } from './completed';
 import { EventPanel } from './event';
 import { AddRideFromDay, AddToSession } from './grouping';
@@ -31,6 +30,7 @@ import { askCoachPrompt, FIELD, intervalsUrl, PANEL, rideName } from './shared';
 import { SyncRow } from './sync';
 import { ZwiftRouteCard, ZwiftRoutePicker } from './zwift-route';
 import { RideBikes } from './RideBike';
+import { StrengthExercises } from './strength';
 
 /**
  * The calendar's session, ride and add-session panels. Desktop shows them beside the grid; on
@@ -162,7 +162,8 @@ function PlannedPanel({ event, rides, dayRides, feedback, onClose, sheet = false
   const tags = (
     <div className="flex flex-wrap items-center gap-1.5">
       <SessionTag type={event.type} tentative={event.tentative} />
-      <span className="text-xs font-medium text-muted">{kindLabel(event)}</span>
+      {/* The Strength tag already says what it is: only its start time is left to say. */}
+      {(event.kind !== 'strength' || event.startTime) && <span className="text-xs font-medium text-muted">{event.kind === 'strength' ? event.startTime : kindLabel(event)}</span>}
       {durationText(event) && <span className="font-mono text-xs text-muted">{durationText(event)}</span>}
     </div>
   );
@@ -178,7 +179,8 @@ function PlannedPanel({ event, rides, dayRides, feedback, onClose, sheet = false
         </>
       )}
       {rides[0] && <RideSummary activity={rides[0]} />}
-      <AddRideFromDay event={event} rides={dayRides} title="Add a ride from this day" />
+      <AddRideFromDay event={event} rides={dayRides} title={event.kind === 'strength' ? 'Add an activity from this day' : 'Add a ride from this day'} />
+      {event.strength && <StrengthExercises strength={event.strength} />}
 
       {workout.data && metrics && (
         <>
@@ -316,9 +318,10 @@ const KIND_OPTIONS: { kind: SessionKind; label: string }[] = [
   { kind: 'race', label: 'Zwift race' },
   { kind: 'workout', label: 'Workout' },
   { kind: 'ride', label: 'Other ride' },
+  { kind: 'strength', label: 'Strength' },
 ];
 
-const ADD_LABEL: Record<SessionKind, string> = { race: 'Add race', workout: 'Add workout', ride: 'Add ride' };
+const ADD_LABEL: Record<SessionKind, string> = { race: 'Add race', workout: 'Add workout', ride: 'Add ride', strength: 'Add strength session' };
 
 /** Library workouts to pick from: search by name or category, each with its profile. */
 function WorkoutPicker({ selectedId, onPick }: { selectedId: string; onPick: (w: Workout) => void }) {
@@ -534,7 +537,7 @@ function SessionFields({
             {draft.kind === 'race' ? 'Race' : 'What it is'}
             <input
               value={draft.title}
-              placeholder={draft.kind === 'race' ? 'Zwift race' : 'Z2 group ride'}
+              placeholder={draft.kind === 'race' ? 'Zwift race' : draft.kind === 'strength' ? 'Lower body + core' : 'Z2 group ride'}
               onChange={(e) => set({ title: e.target.value })}
               className={`${FIELD} text-sm text-ink`}
             />
@@ -560,17 +563,15 @@ function SessionFields({
                 <option value="C">C</option>
               </select>
             </label>
-          ) : (
+          ) : draft.kind === 'strength' ? null : (
             <label className="flex flex-col gap-1 text-xs text-muted">
               Intensity
               <select value={draft.type} onChange={(e) => set({ type: e.target.value as SessionType })} className={`${FIELD} text-ink`}>
-                {sessionTypes
-                  .filter((t) => t !== 'race')
-                  .map((t) => (
-                    <option key={t} value={t}>
-                      {SESSION_STYLE[t].label}
-                    </option>
-                  ))}
+                {RIDE_TYPES.filter((t) => t !== 'race').map((t) => (
+                  <option key={t} value={t}>
+                    {SESSION_STYLE[t].label}
+                  </option>
+                ))}
               </select>
             </label>
           )}
@@ -593,7 +594,13 @@ function SessionFields({
 }
 
 const syncHint = (kind: SessionKind) =>
-  kind !== 'ride' && <div className="text-xs text-muted">Races and workouts sync to intervals.icu{kind === 'workout' ? ', and workouts on to Zwift' : ''}.</div>;
+  kind !== 'ride' && (
+    <div className="text-xs text-muted">
+      {kind === 'strength'
+        ? 'Strength sessions sync to intervals.icu as weight training. Ask your coach to fill in the exercises.'
+        : `Races and workouts sync to intervals.icu${kind === 'workout' ? ', and workouts on to Zwift' : ''}.`}
+    </div>
+  );
 
 /** Edit a session that hasn't been ridden: date, time, length, priority/intensity, notes, or a different workout. */
 function EditPanel({ event, onDone, sheet = false }: { event: CalendarEvent; onDone: () => void; sheet?: boolean }) {
@@ -702,7 +709,7 @@ export function AddPanel({
         : {
             ...base,
             kind,
-            type: kind === 'race' ? 'race' : draft.type,
+            type: kind === 'race' ? 'race' : kind === 'strength' ? 'strength' : draft.type,
             title: draft.title.trim(),
             durationMin: Number(draft.minutes) || 0,
             ...(kind === 'race' ? { platform: 'zwift' as const, priority: draft.priority } : {}),

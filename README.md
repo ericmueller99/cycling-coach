@@ -5,6 +5,7 @@ A personal cycling coach powered by Claude. You chat with it, and it:
 - plans your training week around your goals, fitness and fatigue,
 - builds structured Zwift workouts (.zwo) and keeps them in a library,
 - puts sessions and races on a calendar and sends them to Zwift through intervals.icu,
+- adds strength training for cyclists if you want it, with how-to for every exercise,
 - reads your rides, power curve and fitness from intervals.icu, plus how hard each ride felt,
 - logs food and reads nutrition labels from a photo.
 

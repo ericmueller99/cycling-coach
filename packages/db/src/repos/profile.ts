@@ -27,7 +27,7 @@ export async function getProfile(c: Collections, userId: string): Promise<Profil
   return compact(profile);
 }
 
-const OPTIONAL_PROFILE_FIELDS = ['ftpZwift', 'ftpSource', 'weightLatest', 'zwiftWeightKg', 'heightCm', 'zwiftId', 'zwift', 'trainingPreference', 'trainingApproach', 'usualWeek'] as const;
+const OPTIONAL_PROFILE_FIELDS = ['ftpZwift', 'ftpSource', 'weightLatest', 'zwiftWeightKg', 'heightCm', 'zwiftId', 'zwift', 'trainingPreference', 'trainingApproach', 'usualWeek', 'strength'] as const;
 
 /** Replaces the profile: an optional field left out (e.g. a cleared Zwift weight) is removed. */
 export async function saveProfile(c: Collections, userId: string, profile: Profile, now: Date) {
@@ -91,6 +91,8 @@ export async function applyProfileUpdate(
     zwiftWeightKg: update.zwiftWeightKg,
     trainingPreference: update.trainingPreference,
     trainingApproach: update.trainingApproach,
+    // The whole strength object: the coach restates what it keeps (DECISIONS #119).
+    strength: update.strength,
   });
   if (Object.keys(fields).length) {
     await c.profiles.updateOne({ userId }, { $set: { ...fields, updatedAt: now } });

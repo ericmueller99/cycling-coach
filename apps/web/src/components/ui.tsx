@@ -144,6 +144,33 @@ export function Chip({ on, onClick, children, mobile }: { on: boolean; onClick: 
   );
 }
 
+/** An on/off switch with its label and an optional hint (event filters, energy settings, strength training). */
+export function SwitchRow({ on, onChange, label, hint, mobile }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string | undefined; mobile?: boolean | undefined }) {
+  const w = mobile ? 44 : 38;
+  const h = mobile ? 26 : 22;
+  const k = mobile ? 20 : 16;
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={() => onChange(!on)}
+      className={`flex ${mobile ? 'min-h-[52px]' : 'min-h-12'} items-center gap-2.5 border-0 bg-transparent py-1.5 text-left text-ink`}
+    >
+      <span className="flex flex-auto flex-col leading-[1.3]">
+        <span className="font-medium">{label}</span>
+        {hint && <span className="text-xs text-muted">{hint}</span>}
+      </span>
+      <span className="relative flex-none rounded-full" style={{ width: w, height: h, background: on ? '#3F6212' : '#C5CBD4' }}>
+        <span
+          className="absolute rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,.2)] transition-[left]"
+          style={{ top: (h - k) / 2, left: on ? w - k - 3 : 3, width: k, height: k }}
+        />
+      </span>
+    </button>
+  );
+}
+
 /** Pill segmented control. */
 export function Segmented<T extends string>({
   label,

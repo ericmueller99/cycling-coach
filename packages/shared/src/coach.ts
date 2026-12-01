@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { calendarEventSchema, coachEventInputSchema, coachEventPatchSchema } from './calendar';
 import { isoDateSchema, type IsoDate } from './common';
 import { eventAims, eventWeights, goalMeasureSchema, trainingApproachSchema, trainingPreferenceSchema, weightPaceSchema } from './profile';
+import { strengthPrefsSchema } from './strength';
 import { timeOffChangeSchema } from './time-off';
 
 /**
@@ -41,6 +42,8 @@ export const profileUpdateSchema = z.object({
   zwiftWeightKg: z.number().min(30).max(200).optional(),
   trainingPreference: trainingPreferenceSchema.optional(),
   trainingApproach: trainingApproachSchema.optional(),
+  /** Their strength settings, whole: switching it on, or changing a limit they asked to change (DECISIONS #119). */
+  strength: strengthPrefsSchema.optional(),
   powerBests: z
     .array(
       z.object({

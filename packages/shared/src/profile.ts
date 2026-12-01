@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { isoDateSchema } from './common';
+import { isoDateSchema, weekdays } from './common';
+import { strengthPrefsSchema } from './strength';
 
 export const zwiftCategories = ['A+', 'A', 'B', 'C', 'D', 'E'] as const;
 export type ZwiftCategory = (typeof zwiftCategories)[number];
@@ -57,7 +58,6 @@ export const TRAINING_APPROACH_BLURB: Record<TrainingApproach, string> = {
   sweet_spot: 'For limited time: most of the quality in sweet spot and threshold, VO2 in small doses.',
 };
 
-export const weekdays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 export const WEEKDAY_LABEL: Record<(typeof weekdays)[number], string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 /** A week most weeks look like. Optional: without one, the athlete tells the coach as they chat. */
 export const usualWeekSchema = z.object({
@@ -94,6 +94,8 @@ export const profileSchema = z.object({
   trainingApproach: trainingApproachSchema.optional(),
   /** Unset means they tell the coach when they can ride as they chat. */
   usualWeek: usualWeekSchema.optional(),
+  /** Unset or `enabled: false`: no strength sessions (DECISIONS #119). */
+  strength: strengthPrefsSchema.optional(),
 });
 export type Profile = z.infer<typeof profileSchema>;
 

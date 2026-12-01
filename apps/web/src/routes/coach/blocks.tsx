@@ -1,6 +1,7 @@
 import {
   describeMainSet,
   describeTargets,
+  exerciseName,
   formatDayLabel,
   formatLongDay,
   formatWorkoutDuration,
@@ -12,7 +13,7 @@ import {
   type PreviewField,
   type SessionPreview,
 } from '@cycling-coach/core';
-import { EVENT_AIM_LABEL, EVENT_WEIGHT_LABEL, TIME_OFF_LABEL, TRAINING_APPROACH_LABEL, TRAINING_PREFERENCE_LABEL, type CalendarChange, type Proposal, type ProposalItemStatus, type TimeOffChange, type ToolChipBlock, type UiBlock, type Workout } from '@cycling-coach/shared';
+import { EVENT_AIM_LABEL, EVENT_WEIGHT_LABEL, STRENGTH_EQUIPMENT_LABEL, STRENGTH_EXPERIENCE_LABEL, TIME_OFF_LABEL, TRAINING_APPROACH_LABEL, TRAINING_PREFERENCE_LABEL, WEEKDAY_LABEL, type CalendarChange, type StrengthPrefs, type Proposal, type ProposalItemStatus, type TimeOffChange, type ToolChipBlock, type UiBlock, type Workout } from '@cycling-coach/shared';
 import { createContext, memo, useContext, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import ReactMarkdown from 'react-markdown';
@@ -24,6 +25,7 @@ import { ZoneChart } from '../../components/ZoneChart';
 import { downloadZwo } from '../../lib/api';
 import { describeMeasure, goalDateLabel, measureUnit } from '../../lib/goals';
 import { durationText, kindLabel, SESSION_STYLE, TIME_OFF_STYLE, timeOffDates } from '../../lib/session';
+import { StrengthExercises } from '../calendar/strength';
 import {
   errorMessage,
   useDashboard,
@@ -144,7 +146,8 @@ function PlanCard({ proposal, threadId }: { proposal: Extract<Proposal, { kind: 
           <div className="min-w-0 flex-auto">
             <div className="mobile:truncate mobile:text-[13px] mobile:font-semibold">{item.title}</div>
             <div className="hidden font-mono text-[11px] text-muted mobile:block">{[formatDayLabel(item.date), durationText(item)].filter(Boolean).join(' · ')}</div>
-            {(item.kind !== 'ride' || item.startTime) && <div className="text-xs font-medium text-muted mobile:hidden">{kindLabel(item)}</div>}
+            {((item.kind !== 'ride' && item.kind !== 'strength') || item.startTime) && <div className="text-xs font-medium text-muted mobile:hidden">{kindLabel(item)}</div>}
+            {item.strength && <div className="text-xs text-muted mobile:hidden">{item.strength.exercises.map(exerciseName).join(' · ')}</div>}
             {item.coachNote && <div className="text-xs text-muted mobile:hidden">{item.coachNote}</div>}
           </div>
           <div className="w-[70px] flex-none text-right font-mono text-xs text-muted mobile:hidden">{durationText(item)}</div>
@@ -183,6 +186,7 @@ const FIELD_LABEL: Record<PreviewField, string> = {
   startTime: 'Start',
   priority: 'Priority',
   workoutId: 'Workout',
+  strength: 'Exercises',
   tentative: 'Tentative',
   meta: 'Details',
   coachNote: 'Note',
@@ -198,6 +202,8 @@ function fieldText(e: SessionPreview, f: PreviewField): string {
       return e.tentative ? 'yes' : 'no';
     case 'type':
       return SESSION_STYLE[e.type].label;
+    case 'strength':
+      return e.strength ? `${e.strength.exercises.length} exercises` : '—';
     default:
       return e[f] ?? '—';
   }
@@ -207,9 +213,10 @@ function fieldText(e: SessionPreview, f: PreviewField): string {
 function changeSummary(p: ChangePreview): string {
   if (!p.before || !p.after) return '';
   return p.changed
-    .filter((f) => f !== 'workoutId' && f !== 'coachNote' && f !== 'meta' && f !== 'title')
+    .filter((f) => f !== 'workoutId' && f !== 'strength' && f !== 'coachNote' && f !== 'meta' && f !== 'title')
     .map((f) => `${FIELD_LABEL[f]} ${fieldText(p.before!, f)} → ${fieldText(p.after!, f)}`)
     .concat(p.changed.includes('workoutId') ? ['new workout'] : [])
+    .concat(p.changed.includes('strength') ? ['new exercises'] : [])
     .join(' · ');
 }
 
@@ -247,8 +254,9 @@ function ChangeDetail({ preview }: { preview: ChangePreview }) {
       {workoutChanged && oldWorkout && <WorkoutPreview id={oldWorkout} label="Was" />}
       {newWorkout && <WorkoutPreview id={newWorkout} label={workoutChanged ? 'Now' : undefined} />}
       {!newWorkout && oldWorkout && !after && <WorkoutPreview id={oldWorkout} />}
+      {after?.strength && <StrengthExercises strength={after.strength} />}
       {note && !textChanges.includes('coachNote') && <div className="text-muted">{note}</div>}
-      {after && !newWorkout && !oldWorkout && !note && !textChanges.length && (
+      {after && !newWorkout && !oldWorkout && !after.strength && !note && !textChanges.length && (
         <div className="text-muted">{after.meta ?? kindLabel(after)}</div>
       )}
     </div>
@@ -442,6 +450,19 @@ function ChangesCard({ proposal, threadId }: { proposal: Extract<Proposal, { kin
   );
 }
 
+/** "Strength training → on · gym · up to 2 a week · up to 45 min", or "→ off" (DECISIONS #119). */
+function strengthLine(st: StrengthPrefs): string {
+  if (!st.enabled) return 'Strength training → off';
+  const parts = [
+    st.equipment && STRENGTH_EQUIPMENT_LABEL[st.equipment].toLowerCase(),
+    st.experience && STRENGTH_EXPERIENCE_LABEL[st.experience].toLowerCase(),
+    st.sessionsPerWeek && `up to ${st.sessionsPerWeek} a week`,
+    st.minutesPerSession && `up to ${st.minutesPerSession} min`,
+    st.days?.length && st.days.map((d) => WEEKDAY_LABEL[d]).join(', '),
+  ].filter(Boolean);
+  return `Strength training → on${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
+}
+
 function ProfileUpdateCard({ proposal, threadId }: { proposal: Extract<Proposal, { kind: 'profile_update' }>; threadId: string }) {
   const { apply, dismiss } = useProposalMutations(threadId);
   const u = proposal.items[0]!;
@@ -451,11 +472,12 @@ function ProfileUpdateCard({ proposal, threadId }: { proposal: Extract<Proposal,
     u.zwiftWeightKg && `Zwift weight → ${u.zwiftWeightKg} kg`,
     u.trainingPreference && `Training preference → ${TRAINING_PREFERENCE_LABEL[u.trainingPreference]}`,
     u.trainingApproach && `Training approach → ${TRAINING_APPROACH_LABEL[u.trainingApproach]}`,
+    u.strength && strengthLine(u.strength),
     ...(u.powerBests ?? []).map((b) => `${b.durationSec < 60 ? `${b.durationSec} s` : `${b.durationSec / 60} min`} best → ${b.watts} W`),
   ].filter(Boolean);
   return (
     <Card className="flex flex-col gap-2 p-4">
-      <div className="font-semibold">{lines.length === 1 && u.trainingPreference ? 'Change your training preference?' : lines.length === 1 && u.trainingApproach ? 'Change your training approach?' : 'Update your numbers?'}</div>
+      <div className="font-semibold">{lines.length === 1 && u.trainingPreference ? 'Change your training preference?' : lines.length === 1 && u.trainingApproach ? 'Change your training approach?' : lines.length === 1 && u.strength ? (u.strength.enabled ? 'Set up strength training?' : 'Turn off strength training?') : 'Update your numbers?'}</div>
       <ul className="m-0 pl-5 text-[13px]">
         {lines.map((l) => (
           <li key={l as string}>{l}</li>
