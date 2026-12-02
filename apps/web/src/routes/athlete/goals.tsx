@@ -1,4 +1,4 @@
-import { addDays, formatLongDay, isEventSession, KCAL_PER_KG, paceKgPerWeek, weekStart } from '@cycling-coach/core';
+import { addDays, formatLongDay, isEventSession, KCAL_PER_KG, KG_PER_LB, paceKgPerWeek, weekStart } from '@cycling-coach/core';
 import { powerBestDurations, WEIGHT_PACES, type Goal, type GoalMeasure, type IsoDate, type PowerBest, type WeightPace } from '@cycling-coach/shared';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
@@ -50,6 +50,12 @@ function paceOptions(unit: WeightPace['unit'], per: WeightPace['per'], gaining: 
 /** kcal a day for a pace, rounded as the budget rounds it (core.goalPace). */
 const paceKcal = (p: WeightPace) => Math.round(((Math.round(paceKgPerWeek(p) * 100) / 100) * KCAL_PER_KG) / 7 / 5) * 5;
 
+const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
+/** A weight in the unit picked on the form, to one decimal. A weight goal's target is stored in kg. */
+const kgTo = (kg: number, unit: WeightPace['unit']) => round(unit === 'lb' ? kg / KG_PER_LB : kg, 1);
+/** Two decimals, so a target typed in lb reads back the same (150 lb → 68.04 kg → 150 lb). */
+const toKg = (n: number, unit: WeightPace['unit']) => round(unit === 'lb' ? n * KG_PER_LB : n, 2);
+
 /**
  * Add or edit a goal: what it's measured by and a target — never a current value. Only an event has
  * a date, and a weight goal has a pace from a safe list instead (DECISIONS #96); the rest are
@@ -78,7 +84,10 @@ function GoalEditor({
   const [detail, setDetail] = useState(goal?.detail ?? '');
   const [isEvent, setIsEvent] = useState(goal?.event ?? false);
   const [choice, setChoice] = useState<MeasureChoice>(goal ? choiceFromMeasure(goal.measure) : (preset ?? 'none'));
-  const [target, setTarget] = useState(goal?.target?.toString() ?? '');
+  // A weight goal's target is typed in the form's unit (the pace's lb/kg) and stored in kg.
+  const [target, setTarget] = useState(
+    goal?.target === undefined ? '' : goal.measure?.kind === 'weight' && goal.pace?.unit === 'lb' ? String(kgTo(goal.target, 'lb')) : String(goal.target),
+  );
   const [durationSec, setDurationSec] = useState(goal?.measure?.kind === 'power_best' ? goal.measure.durationSec : 300);
   const [period, setPeriod] = useState<PowerBest['period']>(goal?.measure?.kind === 'power_best' ? goal.measure.period : '90d');
   const [manualCurrent, setManualCurrent] = useState(goal?.measure?.kind === 'manual' ? String(goal.measure.current) : '');
@@ -95,7 +104,8 @@ function GoalEditor({
   const upcoming = useSessionsBetween(today, addDays(today, 730), event);
   const linkable = (upcoming.data?.events ?? []).filter((e) => isEventSession(e) && e.date >= today && !goals.some((g) => g.eventId === e.id));
   const currentKg = goal?.progress?.current ?? trendKg;
-  const gaining = weight && target !== '' && currentKg !== undefined && Number(target) > currentKg;
+  const targetKg = target === '' ? undefined : weight ? toKg(Number(target), paceUnit) : Number(target);
+  const gaining = weight && targetKg !== undefined && currentKg !== undefined && targetKg > currentKg;
   const options = paceOptions(paceUnit, pacePer, gaining);
   // A pace that's no longer on offer (a fast one, once the target is a gain) becomes the fastest that is.
   const amount = options.includes(paceAmount) ? paceAmount : options[options.length - 1]!;
@@ -103,13 +113,16 @@ function GoalEditor({
   /** Switching unit or period keeps the same step on the list (1 lb/week ↔ 0.5 kg/week ↔ 4 lb/month). */
   const switchPace = (unit: WeightPace['unit'], per: WeightPace['per']) => {
     const i = WEIGHT_PACES[paceUnit][pacePer].indexOf(amount as never);
+    // The target is in the same unit, so it converts too: 175 lb becomes 79.4 kg, not 175 kg.
+    if (unit !== paceUnit && target !== '') setTarget(String(kgTo(toKg(Number(target), paceUnit), unit)));
     setPaceUnit(unit);
     setPacePer(per);
     setPaceAmount(WEIGHT_PACES[unit][per][Math.max(0, i)]!);
   };
 
+  const measure = measureFromChoice(choice, { durationSec, period, current: Number(manualCurrent) || 0, unit: manualUnit });
+
   const save = () => {
-    const measure = measureFromChoice(choice, { durationSec, period, current: Number(manualCurrent) || 0, unit: manualUnit });
     const fields = {
       horizon,
       title,
@@ -117,7 +130,7 @@ function GoalEditor({
       ...(dated && targetDate ? { targetDate } : {}),
       ...(event ? { event: true } : {}),
       ...(event && eventId ? { eventId } : {}),
-      ...(measure && target !== '' ? { measure, target: Number(target) } : {}),
+      ...(measure && targetKg !== undefined ? { measure, target: targetKg } : {}),
       ...(weight ? { pace } : {}),
     };
     if (goal) {
@@ -182,13 +195,34 @@ function GoalEditor({
             <input placeholder="Unit" value={manualUnit} onChange={(e) => setManualUnit(e.target.value)} className={`${field} w-24`} />
           </>
         )}
-        {choice !== 'none' && (
+        {measure && (
           <>
             <span className="text-muted">target</span>
-            <input type="number" step="any" value={target} onChange={(e) => setTarget(e.target.value)} className={`${field} w-24 font-mono`} />
+            <input aria-label="Target" type="number" step="any" value={target} onChange={(e) => setTarget(e.target.value)} className={`${field} w-24 font-mono`} />
+            {weight ? (
+              <div className="w-24">
+                <Segmented small label="Unit" value={paceUnit} options={[{ key: 'lb', label: 'lb' }, { key: 'kg', label: 'kg' }]} onChange={(u) => switchPace(u, pacePer)} />
+              </div>
+            ) : (
+              measureUnit(measure) && <span className="text-muted">{measureUnit(measure)}</span>
+            )}
           </>
         )}
       </div>
+      {weight && currentKg !== undefined && (
+        <div className="text-xs text-muted">
+          Now <span className="font-mono">{kgTo(currentKg, paceUnit)} {paceUnit}</span>
+          {targetKg !== undefined && targetKg !== currentKg && (
+            <>
+              {' '}
+              → {gaining ? 'gaining' : 'losing'}{' '}
+              <span className="font-mono">
+                {kgTo(Math.abs(targetKg - currentKg), paceUnit)} {paceUnit}
+              </span>
+            </>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]">
         {!weight && (
           <label className="flex min-h-10 items-center gap-2">
@@ -242,9 +276,6 @@ function GoalEditor({
                 );
               })}
             </select>
-            <div className="w-24">
-              <Segmented small label="Unit" value={paceUnit} options={[{ key: 'lb', label: 'lb' }, { key: 'kg', label: 'kg' }]} onChange={(u) => switchPace(u, pacePer)} />
-            </div>
             <div className="w-36">
               <Segmented small label="Per" value={pacePer} options={[{ key: 'week', label: 'a week' }, { key: 'month', label: 'a month' }]} onChange={(p) => switchPace(paceUnit, p)} />
             </div>
