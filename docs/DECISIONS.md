@@ -3120,3 +3120,28 @@ non-cycling activity, so a strength session would have turned missed the next da
 - *Strength as a workout category.* Workouts are power structures that become `.zwo` files.
 - *Keeping strength local, like rides.* Then it wouldn't reach a watch, and a recorded gym session couldn't tick it
   off through intervals.icu's pairing.
+
+## 120. Scan a label for a recipe line, at the line's amount, kept as you go (Dec 7)
+
+**Decision.** Every recipe line that isn't one of the rider's foods gets a **Scan label** button. That covers an
+unmatched line, a unit mismatch, and a staple standing in, which gets **Scan label instead** in the recipe pane. In the
+editor's waiting cards (#107, #108) it sits right after **Use staple**, before **Search** and **Skip**. It opens
+`LabelAddDialog` in a one-line mode (`target: 'ingredient'`, `forLine`): "Scan the label for Black beans", what the
+recipe calls for, and a single **Save & use for …**, as #112 does for a log miss.
+- **The line's amount is kept.** `core.amountForFood` measures the coach's amount with the new food: 100 g of beans
+  stays 100 g when the label gives grams, and "2 carrots" becomes 2 of the usual piece (`fitPortion`). Before, a label
+  went in at its own serving (½ cup), which quietly rewrote the recipe. When the label can't measure the amount (60 g
+  against a "2 Tbsp" label), it starts at the label's serving, says so before saving, and the pane opens Amount.
+  Picking a food through **Search**, a staple and a label read from the ingredient search all follow the same rule. The
+  staple dialog starts at the line's amount (`ItemSearchAddNew.want`), so the kcal it shows is what goes in.
+- **A coach recipe is finished over several sittings.** A food picked for one of the draft's lines in the editor
+  (label, staple or search) is written to the draft at once, through the existing line patch. Closing the editor
+  without saving keeps it. The pane counts it, and reopening seeds it as an ingredient. The pane's own fixes already
+  wrote at once. So the rider can scan what's in the fridge now and the rest after the shop. Other edits in the editor
+  (amounts, steps, servings) still wait for Save, as before.
+- **Search stays**, after Scan label: it's how to use a food already saved. A search started from a card is marked
+  "Picking a food for 200 g Chicken breast", with **Not for that** to clear it.
+
+**Rejected.** A "Save progress" button on the editor that patches every line. It's one more thing to remember, and the
+point is that a label scanned is never lost. Also rejected: replacing Search with Scan label. Saved foods would then be
+reachable only through the search bar below the list.

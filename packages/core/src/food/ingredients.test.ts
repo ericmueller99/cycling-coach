@@ -1,6 +1,6 @@
 import type { Food, IngredientLine, IngredientMatch, StapleDetail } from '@cycling-coach/shared';
 import { describe, expect, it } from 'vitest';
-import { draftToRecipeInput, fitPortion, mergeIngredients, perServingOf, priceLines, stapleCovers } from './ingredients';
+import { amountForFood, draftToRecipeInput, fitPortion, mergeIngredients, perServingOf, priceLines, stapleCovers } from './ingredients';
 
 const rice: Food = {
   id: 'rice',
@@ -154,5 +154,23 @@ describe('fitPortion', () => {
   it('gives up on a standard unit it can’t measure, or a count when the usual portion is a weight', () => {
     expect(fitPortion(egg, 1, 'cup')).toBeNull();
     expect(fitPortion(rice, 2, 'handful')).toBeNull();
+  });
+});
+
+describe('amountForFood', () => {
+  const beans = { ...rice, name: 'Black beans', measures: [{ unit: 'cup', amount: 0.5 }, { unit: 'g', amount: 130 }], defaultPortion: { quantity: 0.5, unit: 'cup' } };
+  const carrot = { ...rice, measures: [{ unit: 'g', amount: 61 }, { unit: 'medium', amount: 1 }], defaultPortion: { quantity: 1, unit: 'medium' } };
+  const cupOnly = { ...rice, measures: [{ unit: 'cup', amount: 0.5 }], defaultPortion: { quantity: 0.5, unit: 'cup' } };
+
+  it("keeps the recipe's grams when the label has grams, not the label's serving", () => {
+    expect(amountForFood(beans, 100, 'g')).toEqual({ quantity: 100, unit: 'g', kept: true });
+  });
+
+  it('turns a count into that many of the usual piece', () => {
+    expect(amountForFood(carrot, 2, 'carrot')).toEqual({ quantity: 2, unit: 'medium', kept: true });
+  });
+
+  it("falls back to the food's usual portion when it can't measure the amount", () => {
+    expect(amountForFood(cupOnly, 100, 'g')).toEqual({ quantity: 0.5, unit: 'cup', kept: false });
   });
 });

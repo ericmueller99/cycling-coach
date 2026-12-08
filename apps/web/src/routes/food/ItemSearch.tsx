@@ -1,4 +1,4 @@
-import { computePortion, rankByUse, startingPortion } from '@cycling-coach/core';
+import { amountForFood, computePortion, rankByUse, startingPortion } from '@cycling-coach/core';
 import type { Food, FoodLibrary, Portion, StapleResult } from '@cycling-coach/shared';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Dialog } from '../../components/Dialog';
@@ -24,13 +24,30 @@ export interface ItemSearchAddNew {
   target: 'recipe' | 'meal';
   /** A new food was saved to the user's foods; `add` when they also want it in the recipe / meal. */
   onSaved: (food: Food, portion: Portion, add: boolean) => void;
+  /**
+   * The amount a recipe line asks for (DECISIONS #120): a staple starts there and a label is measured at it,
+   * when the food can measure it, instead of at the food's usual portion.
+   */
+  want?: Portion | undefined;
 }
 
 /**
  * A staple picked in a builder, over it (DECISIONS #109): name, portion, and two explicit saves. Both
  * create the food (an ingredient or meal item always points at one of the user's foods); only one also adds it.
  */
-function StapleAddDialog({ hit, target, onSaved, onClose }: { hit: StapleResult; target: ItemSearchAddNew['target']; onSaved: (food: Food, portion: Portion, add: boolean) => void; onClose: () => void }) {
+function StapleAddDialog({
+  hit,
+  target,
+  want,
+  onSaved,
+  onClose,
+}: {
+  hit: StapleResult;
+  target: ItemSearchAddNew['target'];
+  want?: Portion | undefined;
+  onSaved: (food: Food, portion: Portion, add: boolean) => void;
+  onClose: () => void;
+}) {
   const id = useId();
   const m = useFoodMutations();
   const [name, setName] = useState(hit.name);
@@ -38,8 +55,10 @@ function StapleAddDialog({ hit, target, onSaved, onClose }: { hit: StapleResult;
   const [portion, setPortion] = useState<Portion | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (input && !portion) setPortion(input.defaultPortion);
-  }, [input, portion]);
+    if (!input || portion) return;
+    const start = want ? amountForFood(input, want.quantity, want.unit) : input.defaultPortion;
+    setPortion({ quantity: start.quantity, unit: start.unit });
+  }, [input, portion, want]);
 
   const ready = !detail.isPending && !detail.error && input && loggable && portion ? { input, loggable, portion } : null;
   const priced = ready && computePortion(ready.loggable, ready.portion.quantity, ready.portion.unit);
@@ -226,9 +245,18 @@ export function ItemSearch({
       {addNew &&
         // Opened over the builder, so its own Save & log can't be tapped mid-way (DECISIONS #109).
         (card?.kind === 'label' ? (
-          <LabelAddDialog target={addNew.target} nameHint={query} onClose={() => setCard(null)} onSaved={onNewSaved} />
+          <LabelAddDialog
+            target={addNew.target}
+            nameHint={query}
+            onClose={() => setCard(null)}
+            onSaved={(food, portion, add) => {
+              // A label's serving is rarely what the recipe line asks for: measure that amount with it.
+              const at = addNew.want ? amountForFood(food, addNew.want.quantity, addNew.want.unit) : portion;
+              onNewSaved(food, { quantity: at.quantity, unit: at.unit }, add);
+            }}
+          />
         ) : card?.kind === 'staple' ? (
-          <StapleAddDialog key={`${card.hit.source}:${card.hit.ref}`} hit={card.hit} target={addNew.target} onClose={() => setCard(null)} onSaved={onNewSaved} />
+          <StapleAddDialog key={`${card.hit.source}:${card.hit.ref}`} hit={card.hit} target={addNew.target} want={addNew.want} onClose={() => setCard(null)} onSaved={onNewSaved} />
         ) : null)}
       {saved && <div className="rounded-lg bg-[#ECFDF3] px-3 py-1.5 text-[13px] text-[#085D3A]">Saved {saved} to your foods.</div>}
       {footer}

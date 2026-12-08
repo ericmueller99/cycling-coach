@@ -1,8 +1,10 @@
+import { amountForFood, computePortion, formatPortion } from '@cycling-coach/core';
 import type { Food, Portion } from '@cycling-coach/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from '../../components/Dialog';
 import { Button, ErrorNote } from '../../components/ui';
 import { useFoodMutations } from '../../lib/foodQueries';
+import { fmtKcal } from '../../lib/food';
 import { errorMessage } from '../../lib/queries';
 import { DraftPreview, draftFromReading, draftToInput, FoodForm, type FoodDraft } from './FoodForm';
 import { PhotoTiles, usePhotoCapture } from './PhotoDialog';
@@ -52,6 +54,34 @@ function useLabelAdd({ nameHint, onSaved }: { nameHint: string; onSaved: (food: 
   return { capture, review, reviewBody, error, save, busy: m.createFood.isPending };
 }
 
+/** A recipe line a label is being read for (DECISIONS #120). */
+export interface LabelForLine {
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+/** What the line's amount comes to from the label as read: "Recipe's 100 g: 132 kcal", or that it can't be measured. */
+function LineAmountPreview({ draft, line }: { draft: FoodDraft; line: LabelForLine }) {
+  const parsed = useMemo(() => draftToInput(draft), [draft]);
+  if ('error' in parsed) return null;
+  const a = amountForFood(parsed.input, line.quantity, line.unit);
+  const kcal = computePortion(parsed.input, a.quantity, a.unit)?.nutrients.kcal;
+  return (
+    <span className="text-[13px] text-muted">
+      {a.kept ? (
+        <>
+          Recipe's {formatPortion(a.quantity, a.unit)}: <strong className="font-mono text-ink">{kcal != null ? fmtKcal(kcal) : '–'}</strong> kcal
+        </>
+      ) : (
+        <span className="text-[#9A5B13]">
+          The label can't measure {formatPortion(line.quantity, line.unit)}, so it starts at {formatPortion(a.quantity, a.unit)}. Check the amount after.
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** The label read inline, on the food intro: there's nothing else on that page to tap, and nothing to add it to. */
 export function LabelAddPanel({ onSaved }: { onSaved: (food: Food) => void }) {
   const { capture, review, reviewBody, error, save, busy } = useLabelAdd({ nameHint: '', onSaved: (food) => onSaved(food) });
@@ -91,21 +121,26 @@ export function LabelAddPanel({ onSaved }: { onSaved: (food: Food) => void }) {
  * ingredient or meal item always points at one of the user's foods); only one also adds it.
  *
  * Over a Log with AI miss (`log`, DECISIONS #112) there's only the save that adds: a food saved but not added
- * would leave the miss card saying it isn't in their foods.
+ * would leave the miss card saying it isn't in their foods. Likewise for one recipe line (`ingredient` with
+ * `forLine`, DECISIONS #120), where it also shows what the line's amount comes to from this label.
  */
 export function LabelAddDialog({
   target,
   nameHint = '',
+  forLine,
   onSaved,
   onClose,
 }: {
-  target: 'recipe' | 'meal' | 'log';
+  target: 'recipe' | 'meal' | 'log' | 'ingredient';
   /** The search text — the name when the label doesn't show one. */
   nameHint?: string;
+  /** With `ingredient`: the line it's for. */
+  forLine?: LabelForLine | undefined;
   onSaved: (food: Food, portion: Portion, add: boolean) => void;
   onClose: () => void;
 }) {
-  const { capture, review, reviewBody, error, save, busy } = useLabelAdd({ nameHint, onSaved });
+  const { capture, review, reviewBody, error, save, busy } = useLabelAdd({ nameHint: forLine?.name ?? nameHint, onSaved });
+  const onlyAdd = target === 'log' || target === 'ingredient';
   const cancel = (
     <Button variant="ghost" onClick={onClose}>
       Cancel
@@ -113,7 +148,7 @@ export function LabelAddDialog({
   );
   return (
     <Dialog
-      title={review ? 'Check and save' : 'Read a nutrition label'}
+      title={review ? 'Check and save' : forLine ? `Scan the label for ${forLine.name}` : 'Read a nutrition label'}
       width={640}
       tall={!!review}
       panel
@@ -123,16 +158,16 @@ export function LabelAddDialog({
           <div className="flex flex-col gap-2">
             {error && <ErrorNote>{error}</ErrorNote>}
             <div className="flex flex-wrap items-center gap-2">
-              <DraftPreview draft={review.draft} />
+              {forLine ? <LineAmountPreview draft={review.draft} line={forLine} /> : <DraftPreview draft={review.draft} />}
               <span className="grow" />
               {cancel}
-              {target !== 'log' && (
+              {!onlyAdd && (
                 <Button disabled={busy} onClick={() => save(false)}>
                   Save to my foods only
                 </Button>
               )}
               <Button variant="primary" disabled={busy} onClick={() => save(true)}>
-                Save to my foods &amp; add to {target}
+                {forLine ? `Save & use for ${forLine.name}` : `Save to my foods & add to ${target}`}
               </Button>
             </div>
           </div>
@@ -151,6 +186,11 @@ export function LabelAddDialog({
         reviewBody
       ) : (
         <>
+          {forLine && (
+            <div className="text-[13px]">
+              The recipe calls for <strong>{formatPortion(forLine.quantity, forLine.unit)}</strong>. That amount is kept, measured with this label.
+            </div>
+          )}
           <div className="text-[13px] text-muted">{HINT}</div>
           <PhotoTiles capture={capture} />
         </>

@@ -1,16 +1,24 @@
-import { computePortion, defaultPortionIndex, fitPortion, foodFromStaple, formatPortion, isStandardUnit, unitKey } from '@cycling-coach/core';
+import { amountForFood, computePortion, defaultPortionIndex, fitPortion, foodFromStaple, formatPortion, isStandardUnit, unitKey } from '@cycling-coach/core';
 import type { FinishedVolume, Food, FoodInput, IngredientLine, RecipeIngredient, RecipeTextResult, StapleMatch } from '@cycling-coach/shared';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
-import { SparkleIcon } from '../../components/icons';
+import { CameraIcon, SparkleIcon } from '../../components/icons';
 import { Button, ErrorNote, errorContent } from '../../components/ui';
 import { api, unwrap } from '../../lib/api';
 import { fmtKcal } from '../../lib/food';
 import { useFoodMutations } from '../../lib/foodQueries';
 import { errorMessage } from '../../lib/queries';
+import { LabelAddDialog } from './LabelAddPanel';
 
-/** A typed line that didn't match one of the user's foods: staples to choose from (best first), or none. */
-export type Pending = IngredientLine & { key: number; staple: StapleMatch | null; others: StapleMatch[] };
+/**
+ * A typed line that didn't match one of the user's foods: staples to choose from (best first), or none.
+ * `draftIndex`: the line's place in the coach's draft, when it came from one, so a food picked for it is
+ * saved to the draft straight away (DECISIONS #120).
+ */
+export type Pending = IngredientLine & { key: number; staple: StapleMatch | null; others: StapleMatch[]; draftIndex?: number | undefined };
+
+/** A food chosen for a waiting line, at the line's amount when the food can measure it (DECISIONS #120). */
+export type Resolved = { draftIndex: number; foodId: string; quantity: number; unit: string };
 
 async function readText(text: string): Promise<RecipeTextResult> {
   return unwrap(await api.api.food['recipe-text'].$post({ json: { text } }));
@@ -37,7 +45,7 @@ function stapleFood(p: Pending): { input: FoodInput; quantity: number; unit: str
  * "Add with AI" in the recipe editor (DECISIONS #107). Typed or pasted ingredients go to the small
  * model, which matches them to the user's foods. Those go straight into the unsaved recipe (a food
  * already in it takes the new amount), "makes 6" sets the servings and "makes 4 cups" the total volume. A staple is saved to their foods
- * only when they click it; anything else waits here to be searched for or skipped. A coach recipe opened
+ * only when they click it; anything else waits here to be read from a label, searched for or skipped. A coach recipe opened
  * in the editor starts with its staple and unmatched lines here (`initialPending`, DECISIONS #108).
  */
 export function RecipeTextAdd({
@@ -47,6 +55,7 @@ export function RecipeTextAdd({
   onToTaste,
   onFoodSaved,
   onSearch,
+  onResolved,
   initialPending,
   onPendingChange,
 }: {
@@ -57,7 +66,10 @@ export function RecipeTextAdd({
   onToTaste: (names: string[]) => void;
   /** A staple was saved as one of their foods (the library hasn't refetched yet). */
   onFoodSaved: (food: Food) => void;
-  onSearch: (name: string) => void;
+  /** Search their foods for this line; the card goes away. */
+  onSearch: (p: Pending) => void;
+  /** A line from the coach's draft got a food: the editor saves it to the draft now (DECISIONS #120). */
+  onResolved?: ((r: Resolved) => void) | undefined;
   /** Cards to start with: a coach recipe's lines that aren't the user's foods yet. Read once. */
   initialPending?: Pending[] | undefined;
   /** The names still waiting here, so the editor can say what Save leaves out. */
@@ -71,6 +83,8 @@ export function RecipeTextAdd({
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<ReactNode>(null);
   const read = useMutation({ mutationFn: readText });
+  /** The line a label is being read for. */
+  const [scanning, setScanning] = useState<Pending | null>(null);
 
   const run = () => {
     const t = text.trim();
@@ -119,12 +133,29 @@ export function RecipeTextAdd({
         onFoodSaved(food);
         // The name as typed ("green beans") reads better in the recipe than the staple's.
         onFoods([{ foodId: food.id, quantity, unit, label: p.name }]);
+        if (p.draftIndex != null) onResolved?.({ draftIndex: p.draftIndex, foodId: food.id, quantity, unit });
         drop(p.key);
       } catch (e) {
         setError(errorMessage(e));
         return;
       }
     }
+  };
+
+  /** A label read for a line goes in at the line's amount, measured with the label. */
+  const labelSaved = (p: Pending, food: Food) => {
+    setScanning(null);
+    setError(null);
+    onFoodSaved(food);
+    const { quantity, unit, kept } = amountForFood(food, p.quantity, p.unit);
+    onFoods([{ foodId: food.id, quantity, unit, label: p.name }]);
+    if (p.draftIndex != null) onResolved?.({ draftIndex: p.draftIndex, foodId: food.id, quantity, unit });
+    drop(p.key);
+    setNote(
+      kept
+        ? `Added ${p.name} from the label: ${formatPortion(quantity, unit)}.`
+        : `${p.name}: the label can't measure ${amount(p)}, so it's ${formatPortion(quantity, unit)} for now. Check the amount below.`,
+    );
   };
 
   const staples = pending.filter((p) => p.staple);
@@ -184,10 +215,13 @@ export function RecipeTextAdd({
                       {s.kcal != null ? ` · ${fmtKcal(s.kcal)} kcal` : ''}
                     </Button>
                   )}
+                  <Button size="sm" onClick={() => setScanning(p)}>
+                    <CameraIcon size={15} /> Scan label
+                  </Button>
                   <Button
                     size="sm"
                     onClick={() => {
-                      onSearch(p.name);
+                      onSearch(p);
                       drop(p.key);
                     }}
                   >
@@ -211,6 +245,14 @@ export function RecipeTextAdd({
             );
           })}
         </section>
+      )}
+      {scanning && (
+        <LabelAddDialog
+          target="ingredient"
+          forLine={{ name: scanning.name, quantity: scanning.quantity, unit: scanning.unit }}
+          onClose={() => setScanning(null)}
+          onSaved={(food) => labelSaved(scanning, food)}
+        />
       )}
     </div>
   );

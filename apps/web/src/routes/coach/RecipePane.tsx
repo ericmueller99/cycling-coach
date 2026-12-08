@@ -1,8 +1,8 @@
-import { defaultPortionIndex, draftRecipeView, foodFromStaple, formatLongDay, formatPortion, formatQuantity, unitsFor } from '@cycling-coach/core';
-import type { DraftIngredient, FoodLibrary, IsoDate, RecipeDraft } from '@cycling-coach/shared';
+import { amountForFood, defaultPortionIndex, draftRecipeView, foodFromStaple, formatLongDay, formatPortion, formatQuantity, unitsFor } from '@cycling-coach/core';
+import type { DraftIngredient, Food, FoodLibrary, IsoDate, RecipeDraft } from '@cycling-coach/shared';
 import { Link } from '@tanstack/react-router';
 import { useId, useState, type ReactNode } from 'react';
-import { ExpandIcon, PencilIcon, TrashIcon, XIcon } from '../../components/icons';
+import { CameraIcon, ExpandIcon, PencilIcon, TrashIcon, XIcon } from '../../components/icons';
 import { RecipeBody } from '../../components/recipe/RecipeBody';
 import { CookMode } from '../../components/recipe/CookMode';
 import { ShareButton } from '../../components/recipe/ShareRecipe';
@@ -14,6 +14,7 @@ import { fmtG, fmtKcal } from '../../lib/food';
 import { useFoodLibrary, useRecipeDetail, useRecipeDraft, useRecipeDraftMutations } from '../../lib/foodQueries';
 import { errorMessage } from '../../lib/queries';
 import { ItemSearch } from '../food/ItemSearch';
+import { LabelAddDialog } from '../food/LabelAddPanel';
 import { RecipeEditor } from '../food/RecipeEditor';
 import { SourceTag } from '../food/SourceTag';
 import { LoggedPill } from './foodBlocks';
@@ -67,9 +68,18 @@ function AmountEditor({ line, lib, onSave, busy }: { line: DraftIngredient; lib:
 
 function IngredientRow({ line, index, lib, today, draft }: { line: DraftIngredient; index: number; lib: FoodLibrary; today: IsoDate; draft: RecipeDraft }) {
   const m = useRecipeDraftMutations(draft.id);
-  const [open, setOpen] = useState<'pick' | 'amount' | null>(null);
+  const [open, setOpen] = useState<'pick' | 'amount' | 'label' | null>(null);
   const busy = m.patch.isPending;
-  const patch = (ingredient: NonNullable<Parameters<typeof m.patch.mutate>[0]['ingredient']>) => m.patch.mutate({ ingredient }, { onSuccess: () => setOpen(null) });
+  const patch = (ingredient: NonNullable<Parameters<typeof m.patch.mutate>[0]['ingredient']>, then: typeof open = null) => m.patch.mutate({ ingredient }, { onSuccess: () => setOpen(then) });
+  /**
+   * A food for this line, at the coach's amount when the food can measure it (DECISIONS #120). Saved to the
+   * draft now, so a recipe can be finished over several sittings. When the amount can't carry over, Amount opens.
+   */
+  const pickFood = (food: Food) => {
+    const { quantity, unit, kept } = amountForFood(food, line.quantity, line.unit);
+    patch({ index, foodId: food.id, quantity, unit }, kept ? null : 'amount');
+  };
+  const staple = line.match?.kind === 'staple';
   const problem = line.problem;
   const amount = formatPortion(line.quantity, line.unit);
 
@@ -110,6 +120,9 @@ function IngredientRow({ line, index, lib, today, draft }: { line: DraftIngredie
           <Button size="sm" variant={problem === 'unmatched' ? 'primary' : 'secondary'} onClick={() => setOpen(open === 'pick' ? null : 'pick')} aria-expanded={open === 'pick'}>
             {line.match ? 'Change food' : 'Pick from my foods'}
           </Button>
+          <Button size="sm" onClick={() => setOpen('label')}>
+            <CameraIcon size={15} /> Scan label
+          </Button>
           {line.match && (
             <Button size="sm" onClick={() => setOpen(open === 'amount' ? null : 'amount')} aria-expanded={open === 'amount'}>
               Amount
@@ -123,6 +136,17 @@ function IngredientRow({ line, index, lib, today, draft }: { line: DraftIngredie
           </Button>
         </div>
       )}
+      {/* A staple stands in until they have the real thing: its label can replace it (DECISIONS #120). */}
+      {!draft.recipeId && !problem && staple && (
+        <div className="flex">
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen('label')}>
+            <CameraIcon size={15} /> Scan label instead
+          </Button>
+        </div>
+      )}
+      {open === 'label' && (
+        <LabelAddDialog target="ingredient" forLine={{ name: line.name, quantity: line.quantity, unit: line.unit }} onClose={() => setOpen(null)} onSaved={(food) => pickFood(food)} />
+      )}
       {open === 'amount' && <AmountEditor line={line} lib={lib} busy={busy} onSave={(quantity, unit) => patch({ index, quantity, unit })} />}
       {open === 'pick' && (
         <ItemSearch
@@ -131,11 +155,13 @@ function IngredientRow({ line, index, lib, today, draft }: { line: DraftIngredie
           kinds={['food']}
           placeholder={`Search your foods for “${line.name}”`}
           // Keep the coach's amount when the food measures in it; else start at the food's usual portion.
-          onPick={(item, portion) => patch({ index, foodId: item.id, ...(item.kind === 'food' && unitsFor(item.food).includes(line.unit) ? {} : { quantity: portion.quantity, unit: portion.unit }) })}
+          onPick={(item) => item.kind === 'food' && pickFood(item.food)}
           addNew={{
             target: 'recipe',
+            // A new staple or label starts at the coach's amount; what its dialog showed is what goes in.
+            want: { quantity: line.quantity, unit: line.unit },
             onSaved: (food, portion, add) => {
-              if (add) patch({ index, foodId: food.id, ...(unitsFor(food).includes(line.unit) ? {} : { quantity: portion.quantity, unit: portion.unit }) });
+              if (add) patch({ index, foodId: food.id, quantity: portion.quantity, unit: portion.unit });
             },
           }}
         />

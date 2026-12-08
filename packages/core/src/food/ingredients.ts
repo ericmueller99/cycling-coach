@@ -149,3 +149,17 @@ export function fitPortion(
   const counted = { quantity: roundTo(quantity * usual.quantity, 3), unit: usual.unit };
   return computePortion(item, counted.quantity, counted.unit) ? counted : null;
 }
+
+/**
+ * The amount a recipe line asks for, in a food just picked or saved for it (DECISIONS #120): the line's own
+ * amount when the food can measure it (`fitPortion`), otherwise the food's usual portion, with `kept: false` so
+ * the caller can ask the user to check it. A label read for "100 g black beans" stays 100 g, not the label's serving.
+ */
+export function amountForFood(
+  item: Parameters<typeof fitPortion>[0],
+  quantity: number,
+  unit: string,
+): { quantity: number; unit: string; kept: boolean } {
+  const fit = fitPortion(item, quantity, unit);
+  return fit ? { ...fit, kept: true } : { ...item.defaultPortion, kept: false };
+}

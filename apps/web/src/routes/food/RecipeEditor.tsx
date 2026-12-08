@@ -1,4 +1,4 @@
-import { canonicalUnit, foodAsLoggable, formatPortion, mergeIngredients, recipeAsLoggable, recipesUsing, recipeTotals, roundTo } from '@cycling-coach/core';
+import { amountForFood, canonicalUnit, foodAsLoggable, formatPortion, mergeIngredients, recipeAsLoggable, recipesUsing, recipeTotals, roundTo } from '@cycling-coach/core';
 import type { Food, FoodLibrary, Recipe, RecipeDraft, RecipeIngredient, RecipeInput, RecipeProblem } from '@cycling-coach/shared';
 import { useId, useMemo, useState } from 'react';
 import { Dialog } from '../../components/Dialog';
@@ -9,7 +9,7 @@ import { useFoodMutations, useRecipeDraftMutations } from '../../lib/foodQueries
 import { errorMessage } from '../../lib/queries';
 import { ItemSearch } from './ItemSearch';
 import { PortionRow } from './PortionRow';
-import { RecipeTextAdd, type Pending } from './RecipeTextAdd';
+import { RecipeTextAdd, type Pending, type Resolved } from './RecipeTextAdd';
 
 /**
  * Recipe builder: ingredients from the user's foods (or their other recipes, DECISIONS #113) at any amount and unit, makes
@@ -19,7 +19,8 @@ import { RecipeTextAdd, type Pending } from './RecipeTextAdd';
  *
  * It also finishes a coach recipe from chat (`draft`, DECISIONS #108): the lines matched to the user's
  * foods come in as ingredients, and staples and unmatched lines wait as cards to confirm, search or skip.
- * Saving makes it a Library recipe and marks the draft saved.
+ * Saving makes it a Library recipe and marks the draft saved. A food picked for one of the draft's lines (a label,
+ * a staple, a search) is also saved to the draft at once, so closing the editor keeps it (DECISIONS #120).
  */
 
 type VolumeUnit = NonNullable<RecipeInput['finishedVolume']>['unit'];
@@ -43,7 +44,7 @@ function seedFromDraft(draft: RecipeDraft, foods: readonly Food[]): { ingredient
     const saved = m?.kind === 'staple' ? foods.find((f) => !f.archived && f.source === m.source && f.sourceRef === m.ref) : undefined;
     const foodId = m?.kind === 'food' ? m.foodId : saved?.id;
     if (foodId) ingredients.push({ foodId, quantity: l.quantity, unit: canonicalUnit(l.unit), label: l.name });
-    else pending.push({ name: l.name, quantity: l.quantity, unit: l.unit, toTaste: false, key: i, staple: m?.kind === 'staple' ? m : null, others: [] });
+    else pending.push({ name: l.name, quantity: l.quantity, unit: l.unit, toTaste: false, key: i, draftIndex: i, staple: m?.kind === 'staple' ? m : null, others: [] });
   });
   return { ingredients, pending, toTaste };
 }
@@ -89,6 +90,8 @@ export function RecipeEditor({
   const [toTaste, setToTaste] = useState<string[]>(recipe?.toTaste ?? seed0?.toTaste ?? []);
   /** A "Search" from a typed line that isn't in their foods. */
   const [seed, setSeed] = useState<{ q: string; at: number }>();
+  /** The line that Search is for: the food picked next takes its amount (DECISIONS #120). */
+  const [searchFor, setSearchFor] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Staples saved from the ingredient search while the library refetches.
@@ -130,6 +133,22 @@ export function RecipeEditor({
       const unset = [...(!finishedG && recipe.finishedGrams ? (['finishedGrams'] as const) : []), ...(!finishedVol && recipe.finishedVolume ? (['finishedVolume'] as const) : []), ...(!body.notes && recipe.notes ? (['notes'] as const) : []), ...(!body.steps && recipe.steps?.length ? (['steps'] as const) : []), ...(!body.toTaste && recipe.toTaste?.length ? (['toTaste'] as const) : [])];
       m.updateRecipe.mutate({ id: recipe.id, patch: { ...body, ...(unset.length ? { unset } : {}) } }, { onSuccess: (r) => onSaved?.(r, log), onError: fail });
     } else m.createRecipe.mutate(body, { onSuccess: (r) => onSaved?.(r, log), onError: fail });
+  };
+
+  /** A draft line got a food: keep it in the draft now, so it survives closing the editor. */
+  const resolve = (r: Resolved) => {
+    if (!draft) return;
+    dm.patch.mutate({ ingredient: { index: r.draftIndex, foodId: r.foodId, quantity: r.quantity, unit: r.unit } }, { onError: (e) => setError(`Couldn't keep it in the recipe for later: ${errorMessage(e)}`) });
+  };
+  /**
+   * A food for the line Search was for, saved to the draft when the line came from one. A food from their list
+   * goes in at the line's amount; a new one at the amount its dialog showed (which starts there, `want`).
+   */
+  const addFor = (line: Pending, food: Food, at?: { quantity: number; unit: string }) => {
+    const { quantity, unit } = at ?? amountForFood(food, line.quantity, line.unit);
+    setIngredients((xs) => mergeIngredients(xs, [{ foodId: food.id, quantity, unit, label: line.name }]));
+    if (line.draftIndex != null) resolve({ draftIndex: line.draftIndex, foodId: food.id, quantity, unit });
+    setSearchFor(null);
   };
 
   const busy = m.createRecipe.isPending || m.updateRecipe.isPending || dm.saveEdited.isPending;
@@ -195,7 +214,8 @@ export function RecipeEditor({
                 onVolume={(v) => (setVolume(String(v.quantity)), setVolumeUnit(v.unit))}
                 onToTaste={(names) => setToTaste((xs) => [...xs, ...names.filter((n) => !xs.some((x) => x.toLowerCase() === n.toLowerCase()))].slice(0, 20))}
                 onFoodSaved={(food) => setExtraFoods((xs) => [...xs, food])}
-                onSearch={(q) => setSeed({ q, at: Date.now() })}
+                onSearch={(p) => (setSeed({ q: p.name, at: Date.now() }), setSearchFor(p))}
+                onResolved={draft ? resolve : undefined}
                 initialPending={seed0?.pending}
                 onPendingChange={setNotAdded}
               />
@@ -231,6 +251,16 @@ export function RecipeEditor({
               </div>
             )}
           </section>
+          {searchFor && (
+            <div className="flex items-center gap-2 text-[13px]">
+              <span className="min-w-0 flex-auto text-muted">
+                Picking a food for <strong className="text-ink">{formatPortion(searchFor.quantity, searchFor.unit)} {searchFor.name}</strong>. It keeps that amount.
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => setSearchFor(null)}>
+                Not for that
+              </Button>
+            </div>
+          )}
           <ItemSearch
             lib={lib}
             today={today}
@@ -238,12 +268,17 @@ export function RecipeEditor({
             exclude={cantUse}
             placeholder="Add an ingredient from your foods or recipes…"
             seed={seed}
-            onPick={(item, p) => setIngredients([...ingredients, { ...(item.kind === 'recipe' ? { recipeId: item.id } : { foodId: item.id }), quantity: p.quantity, unit: p.unit }])}
+            onPick={(item, p) => {
+              if (searchFor && item.kind === 'food') return addFor(searchFor, item.food);
+              setIngredients([...ingredients, { ...(item.kind === 'recipe' ? { recipeId: item.id } : { foodId: item.id }), quantity: p.quantity, unit: p.unit }]);
+            }}
             addNew={{
               target: 'recipe',
+              want: searchFor ? { quantity: searchFor.quantity, unit: searchFor.unit } : undefined,
               onSaved: (food, p, add) => {
                 setExtraFoods((xs) => [...xs, food]);
-                if (add) setIngredients((xs) => [...xs, { foodId: food.id, quantity: p.quantity, unit: p.unit }]);
+                if (add && searchFor) addFor(searchFor, food, p);
+                else if (add) setIngredients((xs) => [...xs, { foodId: food.id, quantity: p.quantity, unit: p.unit }]);
               },
             }}
           />
