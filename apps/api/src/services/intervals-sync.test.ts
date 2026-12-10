@@ -1,4 +1,4 @@
-import { collections, createEvent, createGoal, ensureIndexes, getEvent, listActivities, saveActivities, saveProfile, setEventSync, type Collections } from '@cycling-coach/db';
+import { collections, createEvent, createGoal, ensureIndexes, getEvent, listActivities, markRidesRemoved, saveActivities, saveProfile, setEventSync, type Collections } from '@cycling-coach/db';
 import { MongoClient } from 'mongodb';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,7 @@ const U = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const NOW = new Date('2026-11-03T12:00:00Z');
 
 beforeEach(async () => {
-  await Promise.all([c.integrations.deleteMany({}), c.profiles.deleteMany({}), c.activities.deleteMany({})]);
+  await Promise.all([c.integrations.deleteMany({}), c.profiles.deleteMany({}), c.activities.deleteMany({}), c.removedRides.deleteMany({})]);
   await saveProfile(c, U, { ftpZwift: 250, weightKg: 70, weightSource: 'manual', timezone: 'UTC' }, NOW);
   // An athlete who has synced before: history imported, athlete record fresh.
   await c.integrations.insertOne({
@@ -155,6 +155,15 @@ describe('rides the sync must leave alone (DECISIONS #71)', () => {
     await syncWith({ ...quiet(), listRides: vi.fn(async () => ({ rides: [], hidden: ['i1'] })), activityDetail }).run(U);
     expect(await ids()).toEqual(['i1']);
     expect((await c.activities.findOne({ userId: U, id: 'i1' }))?.detailAt).toEqual(NOW);
+  });
+
+  it('never writes a ride the athlete removed, though intervals.icu still lists it (DECISIONS #121)', async () => {
+    await markRidesRemoved(c, U, ['i2'], NOW);
+    const listRides = vi.fn(async () => ({ rides: [ride('i1'), ride('i2', { startLocal: '2026-11-02T09:01:00' })], hidden: [] as string[] }));
+    const activityDetail = vi.fn(async () => Promise.reject(new IntervalsError('hidden', UNSHARED_STATUS)));
+    await syncWith({ ...quiet(), listRides, activityDetail }).run(U);
+    expect(await ids()).toEqual(['i1']);
+    expect(activityDetail).not.toHaveBeenCalledWith('i2');
   });
 });
 

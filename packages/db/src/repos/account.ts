@@ -31,6 +31,7 @@ export const USER_COLLECTIONS = [
   'recipeDrafts',
   'recipeShares',
   'activities',
+  'removedRides',
   'wellness',
   'onboarding',
 ] as const satisfies readonly (keyof Collections)[];

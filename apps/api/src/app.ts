@@ -212,6 +212,10 @@ export interface AppServices {
     /** `null` is "no bike". */
     setRideBike(userId: string, activityId: string, bikeId: string | null): Promise<ServiceFailure | null>;
   };
+  rides: {
+    /** Remove a ride for good, such as a second recording (DECISIONS #121). Not one on a session. */
+    remove(userId: string, activityId: string): Promise<ServiceFailure | null>;
+  };
   feedback: {
     save(userId: string, input: SessionFeedbackInput): Promise<SessionFeedback | { cleared: true } | ServiceFailure>;
   };
@@ -556,6 +560,10 @@ export function createApp(deps: AppDeps) {
     })
     .put('/rides/:id/bike', json(rideBikeInputSchema), async (c) => {
       const failed = await services.equipment.setRideBike(c.get('user')!.id, c.req.param('id'), c.req.valid('json').bikeId);
+      return failed ? c.json({ error: failed.error }, failed.status) : c.json({ ok: true });
+    })
+    .delete('/rides/:id', async (c) => {
+      const failed = await services.rides.remove(c.get('user')!.id, c.req.param('id'));
       return failed ? c.json({ error: failed.error }, failed.status) : c.json({ ok: true });
     })
 

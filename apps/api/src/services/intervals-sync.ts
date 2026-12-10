@@ -32,6 +32,7 @@ import {
   listWorkouts,
   markDetailUnavailable,
   patchEvent,
+  removedRideIds,
   ridesNeedingDetail,
   saveActivities,
   saveActivityDetail,
@@ -432,8 +433,11 @@ export class IntervalsSync {
   /** List a window's rides, write what's new or changed, drop what intervals.icu no longer has. */
   private async syncRides(userId: string, from: IsoDate, to: IsoDate, now: Date): Promise<{ listed: number; changed: number; removed: number }> {
     const icu = await this.client(userId);
-    const [{ rides, hidden }, stored] = await Promise.all([icu.listRides(from, to), storedRideRefs(this.c, userId, from, to)]);
-    const { changed, removed } = diffActivities(stored, rides, hidden);
+    const [listing, stored] = await Promise.all([icu.listRides(from, to), storedRideRefs(this.c, userId, from, to)]);
+    // Rides the athlete removed (DECISIONS #121): still listed, never written again.
+    const dropped = await removedRideIds(this.c, userId, listing.rides.map((r) => r.id));
+    const rides = listing.rides.filter((r) => !dropped.has(r.id));
+    const { changed, removed } = diffActivities(stored, rides, listing.hidden);
     await saveActivities(this.c, userId, changed, now);
     await deleteActivities(this.c, userId, removed);
     return { listed: rides.length, changed: changed.length, removed: removed.length };

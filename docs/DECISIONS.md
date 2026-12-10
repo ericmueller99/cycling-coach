@@ -3145,3 +3145,29 @@ recipe calls for, and a single **Save & use for …**, as #112 does for a log mi
 **Rejected.** A "Save progress" button on the editor that patches every line. It's one more thing to remember, and the
 point is that a label scanned is never lost. Also rejected: replacing Search with Scan label. Saved foods would then be
 reachable only through the search bar below the list.
+
+## 121. Remove a ride, such as a second recording, and remember it (Dec 10)
+
+**Why.** A rider recorded one ride on two devices to compare power meters (a trainer through Zwift, pedals through a
+head unit). intervals.icu imported both. The second-source check (#71, #91) drops only another source's copy of an
+intervals.icu ride, so both stayed: the same hour twice in the totals, the load and what the coach reads. The ride panel
+had no way out.
+
+**Decision.** An unplanned ride's panel gets **Remove ride…**, with an inline confirm. `DELETE /api/rides/:id` →
+`removeRide` (`services/rides.ts`):
+- **A tombstone, not just a delete.** The sync would list the ride again and write it back, so the id goes into
+  `removed_rides` (`markRidesRemoved`). `syncRides` drops listed rides that are there before `diffActivities`, and
+  `Core.rides.save` does the same for a deployment's own rides. Then `removeRideReferences` (bike, the unplanned ride's
+  rating) and `deleteActivities`, as a source purge does.
+- **Only an unplanned ride.** A ride on a session, matched or grouped, gets a 409: take it out of the session first.
+  Removing it there would leave a done session with no ride. Unlink (#117) and a grouped ride's Remove (#32) already
+  turn it into an unplanned ride.
+- **intervals.icu keeps its copy.** The app never deletes rides in intervals.icu. A hosted connection can be read-only
+  (`ACTIVITY:READ`), and asking every athlete to reconnect for a rare cleanup isn't worth it. The confirm says the ride
+  still counts toward fitness there and links to it ("Delete it there ↗"). Once it's deleted there, the sync sees it
+  gone, and the tombstone is harmless.
+- `removed_rides` is one of `USER_COLLECTIONS`, so closing an account clears it (#95).
+
+**Rejected.** Deleting in intervals.icu from the app: it needs `ACTIVITY:WRITE` on hosted OAuth. Spotting duplicates
+automatically among intervals.icu's own rides: a rider can mean to keep two overlapping recordings, and it's rare.
+**Open:** there's no restore. An unwanted tombstone is a row to delete by hand.

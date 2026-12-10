@@ -330,6 +330,17 @@ export interface ActivityDoc extends Activity {
   syncedAt: Date;
 }
 
+/**
+ * A ride the athlete removed (DECISIONS #121), such as a second recording of the same ride. The sync and
+ * `Core.rides` skip it, so it never comes back while the source still lists it.
+ */
+export interface RemovedRideDoc {
+  _id?: ObjectId;
+  userId: string;
+  activityId: string;
+  at: Date;
+}
+
 /** One day of intervals.icu wellness: CTL/ATL, weigh-in, steps. Written only by the sync. */
 export interface WellnessDoc extends WellnessDay {
   _id?: ObjectId;
@@ -638,6 +649,7 @@ export function collections(db: Db) {
     recipeDrafts: db.collection<RecipeDraftDoc>('recipe_drafts'),
     recipeShares: db.collection<RecipeShareDoc>('recipe_shares'),
     activities: db.collection<ActivityDoc>('activities'),
+    removedRides: db.collection<RemovedRideDoc>('removed_rides'),
     wellness: db.collection<WellnessDoc>('wellness'),
     jobs: db.collection<JobDoc>('jobs'),
     onboarding: db.collection<OnboardingDoc>('onboarding'),
@@ -698,6 +710,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
     c.recipeShares.createIndex({ token: 1 }, { unique: true }),
     c.recipeShares.createIndex({ userId: 1, recipeId: 1 }),
     c.activities.createIndex({ userId: 1, id: 1 }, { unique: true }),
+    c.removedRides.createIndex({ userId: 1, activityId: 1 }, { unique: true }),
     c.activities.createIndex({ userId: 1, startLocal: -1 }),
     c.activities.createIndex({ userId: 1, detailAt: 1, startLocal: -1 }),
     c.wellness.createIndex({ userId: 1, date: 1 }, { unique: true }),

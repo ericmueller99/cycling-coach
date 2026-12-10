@@ -1,9 +1,9 @@
-import { collections, createEvent, deleteActivities, ensureIndexes, getEvent, listActivities, removeRideReferences, rideIdsFrom, saveActivities, type Collections } from '@cycling-coach/db';
+import { collections, createEvent, deleteActivities, ensureIndexes, getEvent, listActivities, removedRideIds, removeRideReferences, rideIdsFrom, saveActivities, type Collections } from '@cycling-coach/db';
 import type { Activity } from '@cycling-coach/shared';
 import { MongoClient } from 'mongodb';
 import { MongoMemoryServer } from 'mongodb-memory-server-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { settleRides } from './rides';
+import { removeRide, settleRides } from './rides';
 
 let server: MongoMemoryServer;
 let client: MongoClient;
@@ -34,7 +34,7 @@ const garmin = (id: string, over: Partial<Activity> = {}) => ride(`garmin:${id}`
 const session = (userId = U) => createEvent(c, userId, { date: DAY, kind: 'ride', type: 'endurance', title: 'Endurance', durationMin: 60 } as never, { source: 'app' } as never, NOW);
 
 beforeEach(async () => {
-  await Promise.all([c.activities.deleteMany({}), c.calendarEvents.deleteMany({}), c.sessionFeedback.deleteMany({})]);
+  await Promise.all([c.activities.deleteMany({}), c.calendarEvents.deleteMany({}), c.sessionFeedback.deleteMany({}), c.removedRides.deleteMany({}), c.rideBikes.deleteMany({})]);
 });
 
 describe('removing a source’s rides', () => {
@@ -170,5 +170,33 @@ describe('settleRides', () => {
     await saveActivities(c, U, [ride('i1')], NOW);
     await settleRides(c, U, DAY, TODAY, NOW);
     expect((await listActivities(c, V, DAY, TODAY)).map((a) => a.id)).toEqual(['garmin:1']);
+  });
+});
+
+describe('removeRide (DECISIONS #121)', () => {
+  it('removes an unplanned ride, its rating and its bike, and remembers it', async () => {
+    await saveActivities(c, U, [ride('i1'), ride('i2')], NOW);
+    await c.sessionFeedback.insertOne({ userId: U, activityId: 'i2', date: DAY, title: 'Indoor Cycling', rpe: 4, updatedAt: NOW } as never);
+    await c.rideBikes.insertOne({ userId: U, activityId: 'i2', bikeId: null, how: 'manual', updatedAt: NOW });
+    expect(await removeRide(c, U, 'i2', NOW)).toBeNull();
+    expect((await listActivities(c, U, DAY, TODAY)).map((a) => a.id)).toEqual(['i1']);
+    expect(await c.sessionFeedback.countDocuments({ userId: U })).toBe(0);
+    expect(await c.rideBikes.countDocuments({ userId: U })).toBe(0);
+    expect([...(await removedRideIds(c, U))]).toEqual(['i2']);
+  });
+
+  it('refuses a ride on a session, matched or grouped', async () => {
+    await saveActivities(c, U, [ride('i1'), ride('i2', { startLocal: `${DAY}T17:00:00` })], NOW);
+    await session();
+    await c.calendarEvents.updateOne({ userId: U }, { $set: { status: 'done', activityId: 'i1', extraActivityIds: ['i2'] } });
+    expect(await removeRide(c, U, 'i1', NOW)).toMatchObject({ status: 409 });
+    expect(await removeRide(c, U, 'i2', NOW)).toMatchObject({ status: 409 });
+    expect(await listActivities(c, U, DAY, TODAY)).toHaveLength(2);
+  });
+
+  it('only finds this athlete’s rides', async () => {
+    await saveActivities(c, V, [ride('i1')], NOW);
+    expect(await removeRide(c, U, 'i1', NOW)).toMatchObject({ status: 404 });
+    expect(await listActivities(c, V, DAY, TODAY)).toHaveLength(1);
   });
 });

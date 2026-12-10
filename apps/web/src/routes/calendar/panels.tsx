@@ -102,6 +102,7 @@ export function ActivityPanel({
       <Button size="lg" onClick={() => void navigate({ to: '/', search: { new: true, prompt: askCoachPrompt(name, date, `ride ${activity.id}`) } })}>
         Ask coach about this ride
       </Button>
+      <RemoveRide activity={activity} onRemoved={onClose} />
     </>
   );
   if (sheet) {
@@ -127,6 +128,52 @@ export function ActivityPanel({
   );
 }
 
+/**
+ * Remove an unplanned ride for good, such as a second recording of the same ride (DECISIONS #121). The app
+ * never deletes intervals.icu's rides (hosted access can be read-only), so a link sends the athlete there to delete its copy too.
+ */
+function RemoveRide({ activity, onRemoved }: { activity: CalendarActivity; onRemoved: () => void }) {
+  const { removeActivity } = useCalendarMutations();
+  const [confirming, setConfirming] = useState(false);
+  if (!confirming) {
+    return (
+      <Button size="lg" variant="ghost" style={{ color: '#B42318' }} onClick={() => setConfirming(true)}>
+        Remove ride…
+      </Button>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-[10px] border border-line bg-surface p-3 text-[13px]">
+      <div>
+        Removes this ride from the calendar, your totals and what the coach sees. The sync won’t bring it back.
+      </div>
+      {!activity.provider && (
+        <div className="text-muted">
+          It stays in intervals.icu, where its load still counts toward your fitness.{' '}
+          <a href={intervalsUrl(activity.id)} target="_blank" rel="noreferrer">
+            Delete it there ↗
+          </a>
+        </div>
+      )}
+      <span className="flex gap-2">
+        <Button size="lg" variant="ghost" className="shrink-0 px-5" onClick={() => setConfirming(false)}>
+          Keep
+        </Button>
+        <Button
+          size="lg"
+          variant="primary"
+          className="flex-1 whitespace-nowrap"
+          style={{ background: '#B42318', borderColor: '#B42318', color: '#FFFFFF' }}
+          disabled={removeActivity.isPending}
+          onClick={() => removeActivity.mutate(activity.id, { onSuccess: onRemoved })}
+        >
+          {removeActivity.isPending ? 'Removing…' : 'Remove it here'}
+        </Button>
+      </span>
+      {removeActivity.error && <ErrorNote>{errorMessage(removeActivity.error)}</ErrorNote>}
+    </div>
+  );
+}
 
 type DetailProps = {
   event: CalendarEvent;

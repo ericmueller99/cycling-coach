@@ -358,6 +358,7 @@ function useInvalidateTraining() {
 }
 
 export function useCalendarMutations() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateTraining();
   return {
     create: useMutation({
@@ -392,6 +393,14 @@ export function useCalendarMutations() {
       mutationFn: async ({ id, activityId }: { id: string; activityId: string }) =>
         unwrap(await api.api.calendar[':id'].rides.$post({ param: { id }, json: { activityId } })),
       onSuccess: invalidate,
+    }),
+    /** Remove an unplanned ride for good, such as a second recording (DECISIONS #121). Its bike's distance goes too. */
+    removeActivity: useMutation({
+      mutationFn: async (activityId: string) => unwrap(await api.api.rides[':id'].$delete({ param: { id: activityId } })),
+      onSuccess: () => {
+        invalidate();
+        void qc.invalidateQueries({ queryKey: keys.equipment });
+      },
     }),
     /** Take a ride back out of a session; it shows as its own ride again. */
     removeRide: useMutation({

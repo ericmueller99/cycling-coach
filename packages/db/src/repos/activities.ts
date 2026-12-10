@@ -55,6 +55,26 @@ export async function deleteActivities(c: Collections, userId: string, ids: read
   return (await c.activities.deleteMany({ userId, id: { $in: [...ids] } })).deletedCount;
 }
 
+/** Remember rides the athlete removed, so no source can write them again (DECISIONS #121). */
+export async function markRidesRemoved(c: Collections, userId: string, ids: readonly string[], now: Date): Promise<void> {
+  if (!ids.length) return;
+  await c.removedRides.bulkWrite(
+    ids.map((activityId) => ({
+      updateOne: { filter: { userId, activityId }, update: { $setOnInsert: { userId, activityId, at: now } }, upsert: true },
+    })),
+    { ordered: false },
+  );
+}
+
+/** Which of these rides (or, with no ids, which rides at all) the athlete removed. */
+export async function removedRideIds(c: Collections, userId: string, ids?: readonly string[]): Promise<Set<string>> {
+  if (ids && !ids.length) return new Set();
+  const docs = await c.removedRides
+    .find({ userId, ...(ids ? { activityId: { $in: [...ids] } } : {}) }, { projection: { _id: 0, activityId: 1 } })
+    .toArray();
+  return new Set(docs.map((d) => d.activityId));
+}
+
 export interface StoredActivity {
   activity: Activity;
   intervals?: ActivityInterval[] | undefined;

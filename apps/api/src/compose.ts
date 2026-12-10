@@ -30,6 +30,7 @@ import {
   listEventSearches,
   saveActivities,
   deleteActivities,
+  removedRideIds,
   deleteUserData,
   forgetContexts,
   removeRideReferences,
@@ -66,7 +67,7 @@ import { getThreadView, listThreadSummaries, sendMessage, startThread, type Coac
 import { CoachFoodService } from './services/coach-food';
 import { IntervalsSync, manualRetryAt } from './services/intervals-sync';
 import { clearContexts } from './services/coach-forget';
-import { MATCH_DAYS, settleRides } from './services/rides';
+import { MATCH_DAYS, removeRide, settleRides } from './services/rides';
 import { addBike, changeBike, chooseRideBike, equipment as equipmentStatus, markWaxed, removeBike } from './services/equipment';
 import { TrainingData } from './services/training-data';
 import { weightHistory } from './services/weight';
@@ -487,6 +488,10 @@ export async function createCore(opts: CoreOptions): Promise<Core> {
       setRideBike: (userId, activityId, bikeId) => chooseRideBike(c, userId, activityId, bikeId, now()),
     },
 
+    rides: {
+      remove: (userId, activityId) => removeRide(c, userId, activityId, now()),
+    },
+
     feedback: {
       save: (userId, input) => feedback.save(userId, input),
     },
@@ -639,7 +644,8 @@ export async function createCore(opts: CoreOptions): Promise<Core> {
       save: async (userId, rides) => {
         const stray = rides.find((r) => !r.provider || !r.id.startsWith(`${r.provider}:`));
         if (stray) throw new Error(`Ride ${stray.id} needs a provider and an id starting with it`);
-        await saveActivities(c, userId, rides, now());
+        const dropped = await removedRideIds(c, userId, rides.map((r) => r.id));
+        await saveActivities(c, userId, rides.filter((r) => !dropped.has(r.id)), now());
       },
       remove: async (userId, ids) => {
         await deleteActivities(c, userId, ids.filter((id) => id.includes(':')));

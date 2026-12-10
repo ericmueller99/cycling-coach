@@ -1,6 +1,17 @@
 import { matchActivities, missedEventIds, shadowedRides } from '@cycling-coach/core';
-import { deleteActivities, listActivities, listEvents, patchEvent, replaceRideReferences, type Collections } from '@cycling-coach/db';
+import {
+  deleteActivities,
+  getStoredActivity,
+  listActivities,
+  listEvents,
+  markRidesRemoved,
+  patchEvent,
+  removeRideReferences,
+  replaceRideReferences,
+  type Collections,
+} from '@cycling-coach/db';
 import type { IsoDate } from '@cycling-coach/shared';
+import type { ServiceFailure } from '../app';
 import { stampDefaultBikes } from './equipment';
 
 /** A Zwift route's lengths by Zwift's route id: `ZwiftRouteData` in a running app, so a race's ride can be told by length (DECISIONS #117). */
@@ -61,4 +72,19 @@ export async function settleRides(
   const missed = missedEventIds(matchable.filter((e) => !matchedIds.has(e.id)), today);
   for (const id of missed) await patchEvent(c, userId, id, { status: 'missed' }, now);
   return { matched: pairs.length, missed: missed.length };
+}
+
+/**
+ * The athlete removes a ride, such as a second recording of the same ride (DECISIONS #121). It's remembered,
+ * so the sync never writes it again while intervals.icu still lists it. A session's ride comes out of the
+ * session first: removing it there would leave a done session with no ride.
+ */
+export async function removeRide(c: Collections, userId: string, id: string, now: Date): Promise<ServiceFailure | null> {
+  if (!(await getStoredActivity(c, userId, id))) return { error: 'That ride isn’t here.', status: 404 };
+  const onSession = await c.calendarEvents.countDocuments({ userId, $or: [{ activityId: id }, { extraActivityIds: id }] }, { limit: 1 });
+  if (onSession) return { error: 'This ride is part of a session. Take it out of the session first.', status: 409 };
+  await markRidesRemoved(c, userId, [id], now);
+  await removeRideReferences(c, userId, [id], now);
+  await deleteActivities(c, userId, [id]);
+  return null;
 }
